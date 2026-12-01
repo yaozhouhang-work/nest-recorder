@@ -1,4 +1,4 @@
-/* 巣記録 試作版 v0.14.2
+/* 巣記録 試作版 v0.15
  * 地図 + GPS + 巣 / 確認記録 + 修正履歴 + CSV 書き出し・読み込み + 多言語。
  * データはこの端末のブラウザ（IndexedDB、store.js）に保存。正式データは書き出した CSV。
  */
@@ -7,13 +7,15 @@
 const REMIND_EVERY = 5;                         // 未書き出しの変更がこの件数ごとに催促
 const DEFAULT_VIEW = { lat: 43.07, lon: 141.34, zoom: 12 };
 
-const NEST_COLS = ['nest_id', 'name', 'category', 'layer', 'created_at', 'updated_at', 'recorder', 'lat', 'lon', 'loc_source',
-  'gps_lat', 'gps_lon', 'gps_accuracy_m', 'species', 'season_result', 'nest_type', 'height_m', 'site', 'material', 'note',
+/* v0.15〜：名前・種・結果は年度記録（seasons.js）へ。巣材は備考へ */
+const NEST_COLS = ['nest_id', 'category', 'layer', 'created_at', 'updated_at', 'recorder', 'lat', 'lon', 'loc_source',
+  'gps_lat', 'gps_lon', 'gps_accuracy_m', 'nest_type', 'height_m', 'site', 'note', 'first_year', 'gone_year', 'gone_at',
   'mm_icon', 'mm_description', 'photo_urls', 'mm_synced_at'];
-const VISIT_COLS = ['visit_id', 'nest_id', 'visit_no', 'datetime', 'recorder', 'status', 'eggs', 'chicks',
+const VISIT_COLS = ['visit_id', 'nest_id', 'year', 'visit_no', 'datetime', 'recorder', 'status', 'eggs', 'chicks',
   'adult', 'photo_ids', 'note', 'created_at', 'updated_at', 'photo_files'];
 const EDIT_COLS = ['edited_at', 'recorder', 'table', 'record_id', 'field', 'old_value', 'new_value'];
-const NUM_FIELDS = new Set(['lat', 'lon', 'gps_lat', 'gps_lon', 'gps_accuracy_m', 'height_m', 'eggs', 'chicks', 'visit_no']);
+const NUM_FIELDS = new Set(['lat', 'lon', 'gps_lat', 'gps_lon', 'gps_accuracy_m', 'height_m', 'eggs', 'chicks', 'visit_no',
+  'year', 'first_year', 'gone_year']);
 
 // ================= データ =================
 let db = normalizeDb(null);      // 起動時に store.js から読み込む（boot）
@@ -23,9 +25,11 @@ function normalizeDb(d) {
   d = d || {};
   // v0.1 → v0.2 移行
   d.nests = (d.nests || []).map((n) => ({ updated_at: n.created_at, recorder: '', nest_type: '', height_m: null,
-    site: '', material: '', name: '', category: 'nest', layer: '', season_result: '', mm_icon: '',
+    site: '', category: 'nest', layer: '', mm_icon: '', gone_year: '', gone_at: '',
     mm_description: '', photo_urls: '', ...n }));
   d.visits = d.visits || [];
+  migrateSeasons(d);                             // v0.15：年度記録へ（seasons.js）
+  d.surveyYear = Number(d.surveyYear) || thisYear();
   d.photos = d.photos || [];                     // 写真の一覧（本体は IndexedDB、photos.js）
   d.edits = (d.edits || []).map((e) => ({ recorder: '', ...e }));
   d.settings = { lang: guessLang(), recorder: '', ...(d.settings || {}) };
@@ -131,6 +135,7 @@ function applyI18n() {
   refreshLayerLabels();
   updateBadge();
   renderProj();
+  updateYearUI();
 }
 function getChip(box) { return box.querySelector('button.on')?.dataset.value || ''; }
 function setChip(box, v) { box.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.value === v)); }
@@ -218,24 +223,43 @@ function refreshLayerLabels() {
   }
   layerCtl.removeLayer(offLayer);
   layerCtl.addOverlay(offLayer, t('off_layer'));
+  layerCtl.removeLayer(goneLayer);
+  layerCtl.addOverlay(goneLayer, t('gone_layer'));
 }
 
+const goneLayer = L.layerGroup();                     // 前の年に消失した巣（ふだんは出さない）
 const markers = new Map();
 const RESULT_COLORS = { success: '#1b7a43', failed: '#222', unused: '#7a7a7a' };
+const RESULT_LABELS = { success: '✓', failed: '✕', unused: 'i' };
+/* 色：その年の最後の確認の状態 > その年の結果 > 既定。その年まだ確認していない巣は灰色、消失は薄く */
 function nestIcon(n) {
-  const lv = lastVisit(n.nest_id);
-  const mm = (typeof MM_ICONS !== 'undefined' && n.mm_icon) ? MM_ICONS[n.mm_icon.split('-')[0]] : null;
+  const y = curYear(), st = nestState(n, y), v = nestView(n, y);
+  const vs = visitsIn(n.nest_id, y), lv = vs[vs.length - 1];
+  const code = (n.mm_icon || '').split('-')[0];
   let color = lv ? STATUS_COLORS[lv.status] || STATUS_COLORS.unknown
-    : RESULT_COLORS[n.season_result] || (n.mm_icon ? '#' + n.mm_icon.split('-')[1] : '#2f5d50');
-  if (n.mm_icon?.startsWith('1502') && n.loc_source === 'mymaps') color = '#e53935';   // My Maps のトビ関連（赤い星）
-  const label = mm?.label ? mm.label : n.loc_source === 'mymaps' ? '' : n.nest_id.split('-').pop();
+    : RESULT_COLORS[v.season_result] || (code && !(typeof MM_ICONS !== 'undefined' && MM_ICONS[code]?.result) ? '#' + n.mm_icon.split('-')[1] : '#2f5d50');
+  let label = n.loc_source === 'mymaps' ? RESULT_LABELS[v.season_result] || '' : n.nest_id.split('-').pop();
+  if (code === '1502' && n.loc_source === 'mymaps') { color = '#e53935'; label = '★'; }   // My Maps のトビ関連（赤い星）
+  let cls = '';
+  if (st === 'unchecked') { color = '#b0b0b0'; cls = ' unchecked'; label = n.loc_source === 'mymaps' ? '' : n.nest_id.split('-').pop(); }
+  if (st === 'gone' || st === 'hidden') { color = '#9e9e9e'; cls = ' gone'; label = '×'; }
   const small = n.category === 'supplement' ? ' small' : '';
   return L.divIcon({ className: '', iconSize: small ? [18, 18] : [28, 28], iconAnchor: small ? [9, 9] : [14, 14],
-    html: `<div class="nest-icon${small} ${n.loc_source === 'manual' ? 'manual' : ''}" style="background:${color}">${esc(label)}</div>` });
+    html: `<div class="nest-icon${small}${cls} ${n.loc_source === 'manual' ? 'manual' : ''}" style="background:${color}">${esc(label)}</div>` });
+}
+function markerLayer(n) {
+  const st = nestState(n);
+  if (st === 'none') return null;                       // 表示している年には、まだなかった巣
+  if (st === 'hidden') return goneLayer;
+  return catLayers[n.category === 'supplement' ? 'supplement' : 'nest'];
+}
+function redrawMarkers() {
+  markers.forEach((m) => m.remove()); markers.clear();
+  db.nests.forEach(addMarker);
 }
 function addMarker(n) {
-  const m = L.marker([n.lat, n.lon], { icon: nestIcon(n), draggable: true })
-    .addTo(catLayers[n.category === 'supplement' ? 'supplement' : 'nest']);
+  const lay = markerLayer(n); if (!lay) return;
+  const m = L.marker([n.lat, n.lon], { icon: nestIcon(n), draggable: true, title: displayName(n) }).addTo(lay);
   m.on('click', () => openNest(n.nest_id));
   m.on('dragend', () => {
     const p = m.getLatLng(), nest = findNest(n.nest_id);
@@ -296,11 +320,12 @@ function createNest(lat, lon, src, f) {
     nest_id: newNestId(), name: '', category: 'nest', layer: '', created_at: now, updated_at: now, recorder: rec(),
     lat: r6(lat), lon: r6(lon), loc_source: src,
     gps_lat: f ? r6(f.lat) : null, gps_lon: f ? r6(f.lon) : null, gps_accuracy_m: f ? Math.round(f.acc) : null,
-    species: '', season_result: '', nest_type: '', height_m: null, site: '', material: '', note: '',
+    nest_type: '', height_m: null, site: '', note: '', first_year: curYear(), gone_year: '', gone_at: '',
     mm_icon: '', mm_description: '', photo_urls: '',
   };
   db.nests.push(nest);
   logEdit('nests', nest.nest_id, '(created)', '', `${nest.lat},${nest.lon}`);
+  ensureSeason(nest.nest_id);                           // 見つけた年の年度記録
   changed();
   addMarker(nest);
   openNest(nest.nest_id);
@@ -308,7 +333,8 @@ function createNest(lat, lon, src, f) {
 /* 20 m 以内に巣があれば「この巣ですか？」と聞く（同じ巣を 2 つ作らないため） */
 /* 巣を見分けるための短い説明：種・タイプ・高さ */
 function nestBrief(n) {
-  return [n.species, n.nest_type ? optLabel('nest_type', n.nest_type) : '',
+  n = nestView(n);
+  return [n.species || n.oldName, n.nest_type ? optLabel('nest_type', n.nest_type) : '',
     n.height_m != null && n.height_m !== '' ? t('brief_height', { h: n.height_m }) : ''].filter(Boolean).join('・');
 }
 function createNestChecked(lat, lon, src, f) {
@@ -318,7 +344,8 @@ function createNestChecked(lat, lon, src, f) {
   modal(t('near_title'), t('near_body', { m: DUP_M }), [
     ...near.map(([n, d]) => {
       const b = nestBrief(n);
-      return [t('near_open', { n: n.name || n.nest_id, d: Math.round(d), x: b ? '・' + b : '' }), 'primary', () => openNest(n.nest_id)];
+      const g = ['gone', 'hidden'].includes(nestState(n)) ? t('near_gone') : '';
+      return [g + t('near_open', { n: displayName(n), d: Math.round(d), x: b ? '・' + b : '' }), 'primary', () => openNest(n.nest_id)];
     }),
     [t('near_new'), '', () => createNest(lat, lon, src, f)],
     [t('cancel'), '', null],
@@ -351,18 +378,36 @@ function openNest(id) {
   currentNest = id;
   closeSheets();
   fillNest(n);
-  $('#n-details').open = !visitsOf(id).length;     // 新しい巣は詳細を開いておく
+  $('#n-details').open = !visitsIn(id).length;     // この年まだ確認がない巣は詳細を開いておく
   $('#sheet-nest').hidden = false;
   map.panTo([n.lat, n.lon], { animate: false });
   map.panBy([0, Math.min($('#sheet-nest').offsetHeight, innerHeight * 0.75) / 2], { animate: false });
 }
 function fillNest(n) {
-  $('#nest-title').textContent = n.name || n.nest_id;
+  const y = curYear(), v = nestView(n, y), st = nestState(n, y);
+  $('#nest-title').textContent = displayName(n, y);
+  // その年の様子（未確認・消失）と、消失／再発見のボタン
+  const last = lastCheckedYear(n);
+  $('#n-state').textContent = st === 'gone' || st === 'hidden' ? t('st_gone', { y: n.gone_year })
+    : st === 'unchecked' ? t('st_unchecked', { y, l: last || '—' }) : '';
+  $('#n-state').hidden = !$('#n-state').textContent;
+  $('#n-gone').hidden = st === 'gone' || st === 'hidden';
+  $('#n-refound').hidden = !$('#n-gone').hidden;
+  $('#season-title').textContent = t('season_title', { y });
+  $('#visits-title').textContent = t('visits_year', { y });
+  $('#n-name').value = v.name;
+  $('#n-result').value = v.season_result;
+  $('#n-species').value = v.species;
+  $('#n-snote').value = v.season?.note || '';
+  // これまでの年
+  const ss = seasonsOf(n.nest_id).filter((s) => s.year !== y).reverse();
+  $('#n-years').innerHTML = ss.map((s) => `<li data-year="${s.year}"><b>${s.year}</b> ${esc([s.name, s.species,
+    s.season_result ? optLabel('season_result', s.season_result) : ''].filter(Boolean).join('・') || '—')}
+    <small>${t('dup_visits', { n: visitsIn(n.nest_id, s.year).length })}</small></li>`).join('');
+  $('#n-years-box').hidden = !ss.length;
   const src = { gps: t('gps'), manual: t('manual'), mymaps: 'My Maps' }[n.loc_source] || n.loc_source;
   $('#n-loc').textContent = `${n.lat}, ${n.lon}（${src}）`;
-  $('#n-name').value = n.name || '';
   $('#n-category').value = n.category || 'nest';
-  $('#n-result').value = n.season_result || '';
   fillIconPick(n.mm_icon);
   // My Maps から取り込んだ説明文と写真（原文のまま・読み取り専用）
   $('#n-legacy').hidden = !n.mm_description && !n.photo_urls;
@@ -373,16 +418,14 @@ function fillNest(n) {
     ? `<a href="${esc(u)}" target="_blank" rel="noopener" class="photo-link">📷 ${i + 1}` +
       `<img src="${esc(u)}" loading="lazy" alt="" onload="this.parentNode.firstChild.textContent=''" onerror="this.remove()"></a>` : '').join('');
   $('#n-gps').textContent = n.gps_lat != null ? `${n.gps_lat}, ${n.gps_lon}（±${n.gps_accuracy_m} m）` : t('none');
-  $('#n-species').value = n.species || '';
   updateNamePlaceholder();
   $('#n-type').value = n.nest_type || '';
   $('#n-height').value = n.height_m ?? '';
   $('#n-site').value = n.site || '';
-  $('#n-material').value = n.material || '';
   $('#n-note').value = n.note || '';
-  const species = [...new Set(db.nests.map((x) => x.species).filter(Boolean))];
+  const species = [...new Set(db.seasons.map((x) => x.species).filter(Boolean))];
   $('#species-list').innerHTML = species.map((s) => `<option value="${esc(s)}">`).join('');
-  const vs = visitsOf(n.nest_id), nums = visitNumbers(vs);
+  const vs = visitsIn(n.nest_id, y), nums = visitNumbers(vs);
   $('#visit-count').textContent = `（${vs.length}）`;
   $('#visit-items').innerHTML = vs.length ? vs.slice().reverse().map((v) => `
     <li data-visit="${esc(v.visit_id)}">
@@ -391,7 +434,8 @@ function fillNest(n) {
       <small>${[v.eggs != null ? `${t('eggs')} ${v.eggs}` : '', v.chicks != null ? `${t('chicks')} ${v.chicks}` : '',
         v.adult ? `${t('adult')}：${optLabel('adult', v.adult)}` : '', v.recorder].filter(Boolean).map(esc).join(' · ')}</small>
     </li>`).join('') : `<li class="hint">${t('no_visits')}</li>`;
-  const hist = db.edits.filter((e) => e.record_id === n.nest_id || vs.some((v) => v.visit_id === e.record_id)).slice().reverse();
+  const allVs = visitsOf(n.nest_id), sids = new Set(seasonsOf(n.nest_id).map((s) => s.season_id));
+  const hist = db.edits.filter((e) => e.record_id === n.nest_id || sids.has(e.record_id) || allVs.some((v) => v.visit_id === e.record_id)).slice().reverse();
   $('#n-history ul').innerHTML = hist.map((e) =>
     `<li>${fmtTime(e.edited_at)} ${esc(e.record_id === n.nest_id ? '' : e.record_id + ' ')}${esc(e.field)}：${esc(e.old_value)} → ${esc(e.new_value)}</li>`).join('');
 }
@@ -425,14 +469,14 @@ function showIconPreview() {
 $('#n-icon').onchange = showIconPreview;
 $('#n-icon-color').onchange = showIconPreview;
 
-/* 巣の名前の自動付番：「年(2桁)_種名N」。同じ年・同じ種の既存の名前（My Maps から来たものを含む）の最大番号 + 1 */
-function autoNestName(species, createdAt, selfId) {
+/* 巣の名前の自動付番：「年(2桁)_種名N」。年ごとに付け直す（v0.15〜）。同じ年・同じ種の名前の最大番号 + 1 */
+function autoNestName(species, year, selfId) {
   if (!species) return '';
-  const yy = String(new Date(createdAt || Date.now()).getFullYear() % 100).padStart(2, '0');
+  const yy = String(year % 100).padStart(2, '0');
   const base = `${yy}_${species}`;
   const re = new RegExp('^' + base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(\\d+)');
   let max = 0;
-  for (const x of db.nests) {
+  for (const x of db.seasons) {
     if (x.nest_id === selfId) continue;
     const m = re.exec(x.name || ''); if (m) max = Math.max(max, Number(m[1]));
   }
@@ -440,23 +484,32 @@ function autoNestName(species, createdAt, selfId) {
 }
 function updateNamePlaceholder() {
   const n = findNest(currentNest);
-  const auto = n ? autoNestName($('#n-species').value.trim(), n.created_at, n.nest_id) : '';
+  const auto = n ? autoNestName($('#n-species').value.trim(), curYear(), n.nest_id) : '';
   $('#n-name').placeholder = auto ? t('name_auto', { n: auto }) : '';
 }
 $('#n-species').addEventListener('input', updateNamePlaceholder);
 $('#nest-form').onsubmit = (ev) => {
   ev.preventDefault();
   const n = findNest(currentNest); if (!n) return;
-  const species = $('#n-species').value.trim();
-  const vals = { name: $('#n-name').value.trim() || autoNestName(species, n.created_at, n.nest_id),
-    category: $('#n-category').value || 'nest', mm_icon: iconValue(),
-    season_result: $('#n-result').value,
-    species, nest_type: $('#n-type').value,
-    height_m: numOrNull($('#n-height').value), site: $('#n-site').value.trim(),
-    material: $('#n-material').value.trim(), note: $('#n-note').value.trim() };
+  const species = $('#n-species').value.trim(), y = curYear();
+  // この年の記録（年度記録）
+  const sv = { name: $('#n-name').value.trim() || autoNestName(species, y, n.nest_id),
+    species, season_result: $('#n-result').value, note: $('#n-snote').value.trim() };
   let c = 0;
-  for (const [k, v] of Object.entries(vals)) c += logEdit('nests', n.nest_id, k, n[k], v);
-  if (c) { Object.assign(n, vals, { updated_at: nowIso() }); changed(); refreshMarker(n.nest_id); }
+  let s = seasonOf(n.nest_id, y);
+  if (s || Object.values(sv).some(Boolean)) {
+    s = s || ensureSeason(n.nest_id, y);
+    let cs = 0;
+    for (const [k, v] of Object.entries(sv)) cs += logEdit('seasons', s.season_id, k, s[k], v);
+    if (cs) { Object.assign(s, sv, { updated_at: nowIso() }); c += cs; }
+  }
+  // 巣（場所）
+  const vals = { category: $('#n-category').value || 'nest', mm_icon: iconValue(), nest_type: $('#n-type').value,
+    height_m: numOrNull($('#n-height').value), site: $('#n-site').value.trim(), note: $('#n-note').value.trim() };
+  let cn = 0;
+  for (const [k, v] of Object.entries(vals)) cn += logEdit('nests', n.nest_id, k, n[k], v);
+  if (cn) Object.assign(n, vals, { updated_at: nowIso() });
+  if (c + cn) { changed(); refreshMarker(n.nest_id); }
   closeSheets();
 };
 $('#n-delete').onclick = () => {
@@ -465,11 +518,39 @@ $('#n-delete').onclick = () => {
   const vs = visitsOf(n.nest_id);
   vs.forEach((v) => logEdit('visits', v.visit_id, '(deleted)', JSON.stringify(v), ''));
   logEdit('nests', n.nest_id, '(deleted)', JSON.stringify(n), '');
+  seasonsOf(n.nest_id).forEach((x) => logEdit('seasons', x.season_id, '(deleted)', JSON.stringify(x), ''));
+  db.seasons = db.seasons.filter((x) => x.nest_id !== n.nest_id);
   db.visits = db.visits.filter((v) => v.nest_id !== n.nest_id);
   db.nests = db.nests.filter((x) => x !== n);
   refreshMarker(n.nest_id);
   changed();
   closeSheets();
+};
+
+/* 消失（その年に巣がなくなった）／再発見。記録は消さない */
+function markGone(n, at) {
+  const y = curYear();
+  logEdit('nests', n.nest_id, 'gone_year', n.gone_year, y);
+  Object.assign(n, { gone_year: y, gone_at: at || nowIso(), updated_at: nowIso() });
+}
+$('#n-gone').onclick = () => {
+  const n = findNest(currentNest); if (!n) return;
+  if (!confirm(t('gone_confirm', { y: curYear() }))) return;
+  markGone(n); changed(); refreshMarker(n.nest_id); fillNest(n);
+};
+$('#n-refound').onclick = () => {
+  const n = findNest(currentNest); if (!n) return;
+  if (!confirm(t('refound_confirm', { y: curYear() }))) return;
+  logEdit('nests', n.nest_id, 'gone_year', n.gone_year, '');
+  Object.assign(n, { gone_year: '', gone_at: '', updated_at: nowIso() });
+  ensureSeason(n.nest_id);
+  changed(); refreshMarker(n.nest_id); fillNest(n);
+  alert(t('refound_done', { y: curYear() }));
+};
+/* これまでの年を押すと、その年に切り替えて見る（補記） */
+$('#n-years').onclick = (e) => {
+  const li = e.target.closest('li[data-year]'); if (!li) return;
+  setViewYear(Number(li.dataset.year)); openNest(currentNest);
 };
 
 // ================= 確認記録 =================
@@ -482,12 +563,12 @@ function openVisit(id) {
   const v = id ? findVisit(id) : null;
   currentVisit = id;
   closeSheets();
-  const vs = visitsOf(currentNest), nums = visitNumbers(vs);
+  const vs = visitsIn(currentNest, v ? visitYear(v) : curYear()), nums = visitNumbers(vs);
   const i = v ? vs.indexOf(v) : vs.length;
   autoVisitNo = (i > 0 ? nums.get(vs[i - 1]) : 0) + 1;
   const no = v ? nums.get(v) : autoVisitNo;
   $('#v-no').value = no;
-  $('#visit-title').textContent = `${currentNest} · ${t('visit_no', { n: no })}`;
+  $('#visit-title').textContent = `${displayName(findNest(currentNest))} · ${t('visit_no', { n: no })}`;
   $('#v-datetime').value = (v ? v.datetime : nowIso()).slice(0, 16);
   setChip($('#v-status'), v?.status || '');
   $('#v-eggs').value = v?.eggs ?? '';
@@ -518,7 +599,7 @@ $('#file-photo').onchange = async (e) => {
   for (const [i, f] of files.entries()) {
     $('#v-photo-hint').textContent = t('photo_adding', { i: i + 1, n: files.length });
     try {
-      const name = await addPhotoFile(f, nest, dt, visitPhotoNames);
+      const name = await addPhotoFile(f, { ...nest, name: displayName(nest) }, dt, visitPhotoNames);
       visitPhotoNames.push(name); visitPhotoNew.push(name);
     } catch (err) { console.warn(err); alert(t('photo_failed', { f: f.name, m: err.message })); }
   }
@@ -548,7 +629,7 @@ function commitVisitPhotos(visitId, before) {
 }
 $('#v-no').oninput = () => {
   const n = numOrNull($('#v-no').value);
-  if (n != null) $('#visit-title').textContent = `${currentNest} · ${t('visit_no', { n })}`;
+  if (n != null) $('#visit-title').textContent = `${displayName(findNest(currentNest))} · ${t('visit_no', { n })}`;
 };
 function localInputToIso(val) {
   const d = new Date(val);            // datetime-local は端末のローカル時刻として解釈される
@@ -572,11 +653,17 @@ $('#visit-form').onsubmit = (ev) => {
     if (c) { Object.assign(v, vals, { updated_at: now }); commitVisitPhotos(v.visit_id, before); changed(); }
     else visitPhotoNew = [];
   } else {
-    const v = { visit_id: newVisitId(), nest_id: currentNest, recorder: rec(), ...vals, created_at: now, updated_at: now };
+    const v = { visit_id: newVisitId(), nest_id: currentNest, year: curYear(), recorder: rec(), ...vals, created_at: now, updated_at: now };
     db.visits.push(v);
     logEdit('visits', v.visit_id, '(created)', '', currentNest);
     commitVisitPhotos(v.visit_id, []);
+    ensureSeason(currentNest);                          // 確認した年の年度記録
     changed();
+  }
+  // 「巣なし」と記録したら、その年に消失とする（巣の画面の「再発見」で戻せる）
+  const nest = findNest(currentNest);
+  if (vals.status === 'gone' && nest && !nest.gone_year) {
+    markGone(nest, vals.datetime); changed(0); alert(t('gone_auto', { y: curYear() }));
   }
   refreshMarker(currentNest);
   openNest(currentNest);
@@ -592,19 +679,28 @@ $('#v-delete').onclick = () => {
 };
 
 // ================= 一覧 =================
-$('#btn-list').onclick = () => {
-  closeSheets();
-  $('#list-count').textContent = `（${db.nests.length}）`;
-  const rows = db.nests.slice().sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
+let listFilter = 'all';
+function renderList() {
+  const y = curYear();
+  const want = { all: ['checked', 'unchecked', 'gone'], unchecked: ['unchecked'], gone: ['gone', 'hidden'] }[listFilter];
+  $('#list-filter').innerHTML = ['all', 'unchecked', 'gone'].map((k) =>
+    `<button type="button" data-f="${k}" class="${k === listFilter ? 'on' : ''}">${esc(t('list_f_' + k, { y }))}</button>`).join('');
+  const rows = db.nests.filter((n) => want.includes(nestState(n, y)))
+    .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
+  $('#list-count').textContent = `（${rows.length}）`;
   $('#list-items').innerHTML = rows.length ? rows.map((n) => {
-    const vs = visitsOf(n.nest_id), lv = vs[vs.length - 1];
-    return `<li data-id="${esc(n.nest_id)}"><b>${esc(n.name || n.nest_id)}</b> ${esc(n.species || t('no_species'))}
-      ${n.season_result ? `<span class="muted">· ${esc(optLabel('season_result', n.season_result))}</span>` : ''}
+    const v = nestView(n, y), st = nestState(n, y), vs = visitsIn(n.nest_id, y), lv = vs[vs.length - 1];
+    const tag = st === 'unchecked' ? `<span class="muted">· ${esc(t('list_unchecked', { l: lastCheckedYear(n) || '—' }))}</span>`
+      : st === 'gone' || st === 'hidden' ? `<span class="muted">· ${esc(t('st_gone', { y: n.gone_year }))}</span>` : '';
+    return `<li data-id="${esc(n.nest_id)}"><b>${esc(v.name || v.oldName || n.nest_id)}</b>${v.oldName && !v.name ? ` <span class="muted">(${v.oldYear})</span>` : ''}
+      ${esc(v.species || (st === 'checked' ? t('no_species') : ''))}
+      ${v.season_result ? `<span class="muted">· ${esc(optLabel('season_result', v.season_result))}</span>` : ''}${tag}
       ${n.nest_type ? `<span class="muted">· ${esc(optLabel('nest_type', n.nest_type))}</span>` : ''}
       <small>${t('visits')} ${vs.length}${lv ? ` · ${t('last_visit')} ${fmtTime(lv.datetime)} ${esc(optLabel('status', lv.status))}` : ''}</small></li>`;
   }).join('') : `<li class="hint">${t('no_nests')}</li>`;
-  $('#sheet-list').hidden = false;
-};
+}
+$('#btn-list').onclick = () => { closeSheets(); renderList(); $('#sheet-list').hidden = false; };
+$('#list-filter').onclick = (e) => { const b = e.target.closest('button[data-f]'); if (b) { listFilter = b.dataset.f; renderList(); } };
 $('#list-items').onclick = (e) => { const li = e.target.closest('li[data-id]'); if (li) openNest(li.dataset.id); };
 
 // ================= 書き出し =================
@@ -615,8 +711,11 @@ function toCsv(rows, cols) {
 function visitsForExport() {
   const out = [];
   for (const n of db.nests) {
-    const vs = visitsOf(n.nest_id), nums = visitNumbers(vs);
-    vs.forEach((v) => out.push({ ...v, visit_no: nums.get(v) }));
+    const vs = visitsOf(n.nest_id);
+    for (const y of [...new Set(vs.map(visitYear))].sort()) {      // 回数は年ごとに数える
+      const yv = vs.filter((v) => visitYear(v) === y), nums = visitNumbers(yv);
+      yv.forEach((v) => out.push({ ...v, year: y, visit_no: nums.get(v) }));
+    }
   }
   // 巣が存在しない確認記録（読み込み途中など）も落とさない
   db.visits.filter((v) => !findNest(v.nest_id)).forEach((v) => out.push({ ...v, visit_no: '' }));
@@ -639,12 +738,15 @@ async function shareOrDownload(files) {
 /* 書き出しは 1 つの ZIP にまとめる：CSV 3 件（完全なバックアップ）+ KMZ（My Maps 用） */
 async function buildZip(label) {
   const tag = `${label || rec() || 'XX'}_${compact().slice(0, 12)}`;
-  const kmz = await buildKmz({ nests: db.nests, visitsOf, optLabel,
+  const kmz = await buildKmz({ nests: kmzNests(db.nests), visitsOf: (id) => visitsIn(id, surveyYear()), optLabel,
     layerNames: { nest: optLabel('category', 'nest'), supplement: optLabel('category', 'supplement') },
     docName: db.settings.kmzName || 'Nest Recorder' });
   const zip = new JSZip();
   zip.file(`nests_${tag}.csv`, toCsv(db.nests, NEST_COLS));
+  zip.file(`seasons_${tag}.csv`, toCsv(db.seasons.slice().sort((a, b) => a.year - b.year), SEASON_COLS));
   zip.file(`visits_${tag}.csv`, toCsv(visitsForExport(), VISIT_COLS));
+  zip.file(`summary_${tag}.csv`, toCsv(summaryRows(), SUMMARY_COLS));      // 1 つの巣・1 年 = 1 行（統計用・読み込みには使わない）
+  zip.file(`meta_${tag}.csv`, toCsv([{ key: 'survey_year', value: surveyYear() }, { key: 'app', value: 'nest-recorder v0.15' }], ['key', 'value']));
   zip.file(`edits_${tag}.csv`, toCsv(db.edits, EDIT_COLS));
   zip.file(`mymaps_${tag}.kmz`, kmz);
   const blob = await zip.generateAsync({ type: 'blob', mimeType: 'application/zip', compression: 'DEFLATE' });
@@ -739,7 +841,7 @@ async function pullMaster(say) {
       say(t('a_latest', { n: pick.name })); setTimeout(updateBanner, 4000); showAInfo(); return;
     }
     say(t('a_loading', { n: pick.name }));
-    await importFiles([await driveDownload(pick.id, pick.name)]);
+    await importFiles([await driveDownload(pick.id, pick.name)], { master: true });
     db.aVersion = { id: pick.id, name: pick.name, modifiedTime: pick.modifiedTime, loaded_at: nowIso() };
     save();
     say(t('a_loaded', { n: pick.name }) + '\n' + $('#import-result').textContent);
@@ -800,7 +902,7 @@ $('#m-update').onclick = async () => {
     mSay(t('a_checking'));
     const { pick: oldA, list: masterList } = await latestMaster();
     if (oldA && !(db.aVersion && db.aVersion.id === oldA.id && db.aVersion.modifiedTime === oldA.modifiedTime))
-      await importFiles([await driveDownload(oldA.id, oldA.name)]);
+      await importFiles([await driveDownload(oldA.id, oldA.name)], { master: true });
     // 2. 「提出」の ZIP（前にまとめたものは飛ばす）
     const done = new Set((db.mergedFiles || []).map((m) => m.id + '|' + m.modifiedTime));
     const subs = (await driveListZips(s.driveFolder.id)).filter((f) => !done.has(f.id + '|' + f.modifiedTime));
@@ -890,9 +992,9 @@ async function switchProject(id, fresh) {
   await saveProjects();
   await save();
   photoUrls.forEach((u) => u && URL.revokeObjectURL(u)); photoUrls.clear();
-  aCheckedNow = false; bannerClosed = false;
-  db.nests.forEach(addMarker);
-  fitAll(); updateBadge(); updateBanner(); renderProj();
+  aCheckedNow = false; bannerClosed = false; viewYear = null; yearBarClosed = false;
+  redrawMarkers();
+  fitAll(); updateBadge(); updateBanner(); renderProj(); updateYearUI();
 }
 $('#s-proj').onchange = async () => { await switchProject($('#s-proj').value); openSettings(); };
 $('#proj-new').onclick = () => {
@@ -974,9 +1076,19 @@ const pairKey = (a, b) => [a, b].sort().join('|');
  *  - 名前が違わなくても、次のどれかなら「明らかに別の巣」として候補にしない */
 const DUP_NAME_M = 100, DUP_HEIGHT_M = 3;
 const nameKey = (n) => String(n.name || '').normalize('NFKC').trim().toLowerCase();
-function dupClearlyDifferent(a, b) {
-  const na = nameKey(a), nb = nameKey(b);
-  if (na && nb && na !== nb) return true;                                   // 両方に名前があり、違う
+/* 名前と種は年ごと（v0.15〜）。同じ年の年度記録どうしだけを比べる */
+function seasonCompare(a, b) {
+  const r = { same: false, nameDiff: false, spDiff: false };
+  for (const sa of seasonsOf(a.nest_id)) {
+    const sb = seasonOf(b.nest_id, sa.year); if (!sb) continue;
+    const na = nameKey(sa), nb = nameKey(sb);
+    if (na && nb) { if (na === nb) r.same = true; else r.nameDiff = true; }
+    if (sa.species && sb.species && sa.species !== sb.species) r.spDiff = true;
+  }
+  return r;
+}
+function dupClearlyDifferent(a, b, c = seasonCompare(a, b)) {
+  if (c.nameDiff) return true;                                              // 同じ年の名前が両方あり、違う
   if (a.recorder && a.recorder === b.recorder) return true;                 // 同じ人が登録した（現場で 2 つ見ている）
   if (a.nest_type && b.nest_type && a.nest_type !== b.nest_type) return true;  // 巣のタイプが違う
   if (a.height_m != null && b.height_m != null && a.height_m !== '' && b.height_m !== ''
@@ -990,11 +1102,11 @@ function dupCandidates() {
     if ((a.category || 'nest') !== (b.category || 'nest')) continue;
     if (Math.abs(a.lat - b.lat) > 0.0012 || Math.abs(a.lon - b.lon) > 0.0016) continue;   // 先に粗く絞り込む（約 130 m）
     if (not.has(pairKey(a.nest_id, b.nest_id))) continue;
-    const same = !!nameKey(a) && nameKey(a) === nameKey(b);
+    const c = seasonCompare(a, b), same = c.same && !c.nameDiff;
     const d = distM(a, b);
     if (same) { if (d <= DUP_NAME_M) out.push({ a, b, d, same }); continue; }
-    if (a.species && b.species && a.species !== b.species) continue;
-    if (d <= DUP_M && !dupClearlyDifferent(a, b)) out.push({ a, b, d, same });
+    if (c.spDiff) continue;
+    if (d <= DUP_M && !dupClearlyDifferent(a, b, c)) out.push({ a, b, d, same });
   }
   return out.sort((x, y) => (y.same - x.same) || x.d - y.d);
 }
@@ -1030,7 +1142,7 @@ function openDup() {
     ${photos.length ? `<div class="dup-photos">${photos.map((p) => `<img data-photo="${esc(p.name)}" alt="">`).join('')}</div>` : ''}</div>`;
   };
   $('#dup-items').innerHTML = list.length ? list.map(({ a, b, d, same }) => {
-    const [k, o] = keeperOf(a, b);
+    const [k, o] = keeperOf(a, b).map((x) => ({ ...x, name: displayName(x, 9999), species: latestSeason(x.nest_id, 9999)?.species || '' }));
     return `<li data-keep="${esc(k.nest_id)}" data-other="${esc(o.nest_id)}">
       ${same ? `<small class="dup-same">${esc(t('dup_same_name'))}</small>` : ''}
       ${card(k, true)}${card(o, false)}<small>${t('dup_dist', { d: Math.round(d) })}</small>
@@ -1056,7 +1168,7 @@ function showDupMap(li) {
   const m = L.map(box, { zoomControl: true, attributionControl: false, maxZoom: MAP_MAX_ZOOM });
   makeLayer(baseName).addTo(m);
   const pt = (n, color) => L.circleMarker([n.lat, n.lon], { radius: 8, color: '#fff', weight: 2, fillColor: color, fillOpacity: 1 })
-    .bindTooltip(esc(n.name || n.nest_id), { permanent: true, direction: 'top', offset: [0, -8] }).addTo(m);
+    .bindTooltip(esc(displayName(n, 9999)), { permanent: true, direction: 'top', offset: [0, -8] }).addTo(m);
   pt(k, '#2e7d32'); pt(o, '#ef6c00');
   const fit = () => { m.invalidateSize(); m.fitBounds(L.latLngBounds([[k.lat, k.lon], [o.lat, o.lon]]).pad(0.6), { maxZoom: 21 }); };
   m.setView([k.lat, k.lon], 18); requestAnimationFrame(fit);
@@ -1065,9 +1177,25 @@ function showDupMap(li) {
 function mergeNests(keepId, otherId) {
   const k = findNest(keepId), o = findNest(otherId); if (!k || !o) return;
   const now = nowIso();
-  for (const f of ['name', 'species', 'season_result', 'nest_type', 'height_m', 'site', 'material', 'mm_icon', 'mm_description', 'photo_urls']) {
+  for (const f of ['nest_type', 'height_m', 'site', 'mm_icon', 'mm_description', 'photo_urls']) {
     if ((k[f] == null || k[f] === '') && o[f] != null && o[f] !== '') { logEdit('nests', k.nest_id, f, k[f], o[f]); k[f] = o[f]; }
   }
+  if (Number(o.first_year) < Number(k.first_year)) k.first_year = o.first_year;
+  // 年度記録：残す方にその年がなければ移し、あれば空欄だけ埋める
+  for (const os of seasonsOf(o.nest_id)) {
+    const ks = seasonOf(k.nest_id, os.year);
+    if (ks) {
+      for (const f of ['name', 'species', 'season_result', 'note']) {
+        if (!ks[f] && os[f]) { logEdit('seasons', ks.season_id, f, ks[f], os[f]); ks[f] = os[f]; ks.updated_at = now; }
+      }
+    } else {
+      db.seasons.push({ ...os, season_id: seasonIdOf(k.nest_id, os.year), nest_id: k.nest_id, updated_at: now });
+      logEdit('seasons', seasonIdOf(k.nest_id, os.year), '(created)', '', `merged from ${os.season_id}`);
+    }
+    db.edits.push({ edited_at: now, recorder: rec(), table: 'seasons', record_id: os.season_id, field: '(deleted)',
+      old_value: JSON.stringify(os), new_value: `merged into ${k.nest_id}` });
+  }
+  db.seasons = db.seasons.filter((x) => x.nest_id !== o.nest_id);
   if (o.note) { const nn = [k.note, o.note].filter(Boolean).join(' / '); logEdit('nests', k.nest_id, 'note', k.note, nn); k.note = nn; }
   for (const v of db.visits.filter((x) => x.nest_id === o.nest_id)) {
     logEdit('visits', v.visit_id, 'nest_id', v.nest_id, k.nest_id);
@@ -1088,7 +1216,7 @@ $('#dup-items').onclick = (e) => {
   if (b.dataset.act === 'map') { showDupMap(li); return; }
   if (b.dataset.act === 'merge') {
     const k = findNest(keep), o = findNest(other);
-    if (!confirm(t('dup_confirm', { a: o.name || o.nest_id, b: k.name || k.nest_id }))) return;
+    if (!confirm(t('dup_confirm', { a: displayName(o, 9999), b: displayName(k, 9999) }))) return;
     mergeNests(keep, other);
   } else {
     db.notDup = [...new Set([...(db.notDup || []), pairKey(keep, other)])]; save();
@@ -1169,7 +1297,7 @@ async function expandZips(files, bad) {
 function applyDeletions() {
   const del = new Map();
   for (const e of db.edits) {
-    if (e.field !== '(deleted)' || !['nests', 'visits'].includes(e.table)) continue;
+    if (e.field !== '(deleted)' || !['nests', 'visits', 'seasons'].includes(e.table)) continue;
     const k = e.table + '|' + e.record_id, tm = Date.parse(e.edited_at);
     if (!(del.get(k) >= tm)) del.set(k, tm);
   }
@@ -1179,10 +1307,12 @@ function applyDeletions() {
   const nv = db.visits.length;
   db.visits = db.visits.filter((v) => !gone('visits', v.visit_id, v.updated_at) && !removed.includes(v.nest_id));
   removed.visits = nv - db.visits.length;
+  db.seasons = db.seasons.filter((x) => !gone('seasons', x.season_id, x.updated_at) && !removed.includes(x.nest_id));
   return removed;
 }
-async function importFiles(files) {
+async function importFiles(files, opt = {}) {
   const bad = []; const r = { n: 0, u: 0, v: 0, w: 0, k: [] };
+  let fileYear = 0;
   files = await expandZips(files, bad);
   for (const f of files) {
     if (/\.(kmz|kml)$/i.test(f.name)) {
@@ -1204,7 +1334,12 @@ async function importFiles(files) {
       continue;
     }
     const { head, items } = parseCsv(await f.text());
-    if (head.includes('nest_id') && head.includes('lat') && !head.includes('visit_id')) {
+    if (head.includes('max_eggs')) continue;                       // まとめ表（書き出し専用）
+    if (head.includes('key') && head.includes('value')) {         // meta：調査の年
+      fileYear = Math.max(fileYear, Number(items.find((x) => x.key === 'survey_year')?.value) || 0);
+    } else if (head.includes('season_id')) {
+      const m = mergeInto(db.seasons, 'season_id', items); r.n += 0; r.u += m.updated; r.s = (r.s || 0) + m.added;
+    } else if (head.includes('nest_id') && head.includes('lat') && !head.includes('visit_id')) {
       const m = mergeInto(db.nests, 'nest_id', items); r.n += m.added; r.u += m.updated;
     } else if (head.includes('visit_id')) {
       const m = mergeInto(db.visits, 'visit_id', items); r.v += m.added; r.w += m.updated;
@@ -1215,15 +1350,21 @@ async function importFiles(files) {
     } else bad.push(f.name);
   }
   db.edits.sort((a, b) => Date.parse(a.edited_at) - Date.parse(b.edited_at));
+  migrateSeasons(db);                                             // 以前の形の CSV・KMZ（名前・種・結果が巣にある）
   const removed = applyDeletions();
+  // ラボデータ（マスター）の調査の年が新しければ合わせる。メンバーの提出からは変えない
+  let yearMsg = '';
+  if (opt.master && fileYear > surveyYear()) {
+    db.surveyYear = fileYear; viewYear = null; yearMsg = t('year_switched', { y: fileYear });
+  }
   db.welcomed = true;
   save();
-  removed.forEach(refreshMarker);
-  db.nests.forEach((n) => refreshMarker(n.nest_id));
+  redrawMarkers(); updateYearUI();
   fitAll();
   const csvPart = r.n + r.u + r.v + r.w || !r.k.length ? [t('import_done', r)] : [];
   if (removed.length || removed.visits) csvPart.push(t('import_removed', { n: removed.length, v: removed.visits }));
-  $('#import-result').textContent = [...r.k, ...csvPart, ...(bad.length ? [t('import_bad', { f: bad.join(', ') })] : [])].join('\n');
+  $('#import-result').textContent = [...r.k, ...csvPart, ...(bad.length ? [t('import_bad', { f: bad.join(', ') })] : []), yearMsg]
+    .filter(Boolean).join('\n');
 }
 $('#btn-import').onclick = () => $('#file-import').click();
 $('#file-import').onchange = async (e) => {
@@ -1284,13 +1425,14 @@ async function showDataInfo() {
 const mmAfter = (a, b) => !b || Date.parse(a) > Date.parse(b);
 function mmPending() {
   return db.nests.filter((n) => mmAfter(n.updated_at, n.mm_synced_at) ||
+    db.seasons.some((s) => s.nest_id === n.nest_id && mmAfter(s.updated_at, n.mm_synced_at)) ||
     db.visits.some((v) => v.nest_id === n.nest_id && mmAfter(v.updated_at, n.mm_synced_at)));
 }
 $('#exp-mm').onclick = async () => {
   const items = mmPending();
   if (!items.length) { alert(t('mm_none')); return; }
   const stamp = nowIso();
-  const blob = await buildKmz({ nests: items, visitsOf, optLabel,
+  const blob = await buildKmz({ nests: kmzNests(items), visitsOf: (id) => visitsIn(id, surveyYear()), optLabel,
     layerNames: { nest: optLabel('category', 'nest'), supplement: optLabel('category', 'supplement') },
     docName: `${t('mm_layer')} ${fmtTime(stamp)}` });
   const ok = await shareOrDownload([new File([blob], `mymaps-update_${rec() || 'XX'}_${compact().slice(0, 12)}.kmz`,
@@ -1354,13 +1496,12 @@ $('#s-clear').onclick = async () => {
   if (db.unexported) msg += '\n' + t('clear_unexported', { u: db.unexported });
   if (!confirm(msg)) return;
   if ((prompt(t('clear_confirm2')) || '').trim() !== t('clear_word')) return;
-  const empty = { ...db, nests: [], visits: [], edits: [], photos: [], unexported: 0 };
+  const empty = { ...db, nests: [], visits: [], seasons: [], edits: [], photos: [], unexported: 0 };
   ['lastExport', 'mmLastExport', 'lastMerge', 'notDup', 'aVersion', 'mergedFiles'].forEach((k) => delete empty[k]);
   try { storeInfo.undoAt = await storeClear(db, empty); }
   catch (e) { alert(t('clear_failed', { m: e.message })); return; }   // 控えが残せないなら消さない
-  const ids = db.nests.map((n) => n.nest_id);
   db = empty;
-  ids.forEach(refreshMarker); updateBadge(); fitAll(); updateBanner();
+  redrawMarkers(); updateBadge(); fitAll(); updateBanner(); updateYearUI();
   showUndoClear(); alert(t('clear_done'));
 };
 /* すべてのプロジェクトを消して最初の状態に戻す（取り消しなし）。記録者・言語・画質・オフライン地図は残す */
@@ -1404,6 +1545,47 @@ $('#s-save').onclick = () => {
   save(); applyI18n(); closeSheets();
 };
 
+// ================= 調査の年（v0.15〜） =================
+let yearBarClosed = false;
+function canStartYear() { return projType() === 'personal' || !!db.settings.labAdmin; }
+function updateYearUI() {
+  const y = curYear(), past = viewYear && viewYear !== surveyYear();
+  const b = $('#year-badge'); b.textContent = String(y); b.classList.toggle('past', !!past);
+  let text = '', go = '';
+  if (past) { text = t('year_view', { y }); go = t('year_back', { y: surveyYear() }); }
+  else if (thisYear() > surveyYear() && canStartYear() && !yearBarClosed) { text = t('year_new', { y: thisYear() }); go = t('year_start_btn', { y: surveyYear() + 1 }); }
+  $('#year-bar').hidden = !text;
+  $('#year-bar').classList.toggle('past', !!past);
+  $('#year-bar-text').textContent = text;
+  $('#year-bar-go').textContent = go;
+  $('#year-bar-x').hidden = !!past;
+}
+function setViewYear(y) {
+  viewYear = !y || y === surveyYear() ? null : y;
+  redrawMarkers(); updateYearUI();
+  if (!$('#sheet-list').hidden) renderList();
+}
+async function startNewYear() {
+  const y = surveyYear() + 1;
+  if (!confirm(t('year_start_confirm', { y }))) return;
+  logEdit('settings', 'survey_year', 'survey_year', surveyYear(), y);
+  db.surveyYear = y; viewYear = null;
+  changed();
+  redrawMarkers(); updateYearUI();
+  alert(t('year_started', { y }) + (projType() === 'lab' ? '\n' + t('year_started_lab', { y }) : ''));
+}
+function openYearMenu() {
+  const body = t('year_menu_body', { y: surveyYear() }) + (canStartYear() ? '' : '\n' + t('year_menu_lab'));
+  modal(t('year_menu_title'), body, [
+    ...allYears().map((y) => [t('year_show', { y }) + (y === surveyYear() ? t('year_current') : ''), y === curYear() ? 'primary' : '', () => setViewYear(y)]),
+    ...(canStartYear() ? [[t('year_start_btn', { y: surveyYear() + 1 }), 'danger', startNewYear]] : []),
+    [t('cancel'), '', null],
+  ]);
+}
+$('#year-badge').onclick = openYearMenu;
+$('#year-bar-go').onclick = () => { if (viewYear) setViewYear(null); else startNewYear(); };
+$('#year-bar-x').onclick = () => { yearBarClosed = true; updateYearUI(); };
+
 // ================= 共通 =================
 function $(s) { return document.querySelector(s); }
 function esc(s) { return String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
@@ -1430,7 +1612,7 @@ async function boot() {
   }
   applyI18n();
   renderProj();
-  db.nests.forEach(addMarker);
+  redrawMarkers(); updateYearUI();
   drawOffAreas();
   fitAll();
   updateBanner();
