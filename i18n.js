@@ -3,7 +3,7 @@
 
 const I18N = {
   ja: {
-    app_title: '巣記録', trial: '試作版',
+    app_title: '巣記録',
     gps_off: 'GPS オフ', gps_locating: '測位中…', gps_unsupported: 'このブラウザは位置情報に非対応',
     gps_denied: '位置情報が許可されていません', gps_unavailable: '位置を取得できません', gps_timeout: '測位タイムアウト',
     btn_add_gps: '＋ 現在地に巣を登録', btn_locate: '📍 現在地', btn_pick: '👆 地図で指定', btn_list: '☰ 一覧', btn_data: '💾 データ',
@@ -51,7 +51,7 @@ const I18N = {
     storage_where: '保存先：{b}（使用中 約 {u} MB）',
   },
   zh: {
-    app_title: '巢记录', trial: '试做版',
+    app_title: '巢记录',
     gps_off: 'GPS 未开启', gps_locating: '定位中…', gps_unsupported: '此浏览器不支持定位',
     gps_denied: '定位权限被拒绝', gps_unavailable: '无法取得位置', gps_timeout: '定位超时',
     btn_add_gps: '＋ 在当前位置建巢', btn_locate: '📍 定位', btn_pick: '👆 地图点选', btn_list: '☰ 列表', btn_data: '💾 数据',
@@ -92,7 +92,7 @@ const I18N = {
     storage_where: '存储位置：{b}（已用约 {u} MB）',
   },
   en: {
-    app_title: 'Nest Recorder', trial: 'prototype',
+    app_title: 'Nest Recorder',
     gps_off: 'GPS off', gps_locating: 'Locating…', gps_unsupported: 'Location not supported',
     gps_denied: 'Location permission denied', gps_unavailable: 'Position unavailable', gps_timeout: 'Location timeout',
     btn_add_gps: '＋ Add nest here', btn_locate: '📍 Locate', btn_pick: '👆 Pick on map', btn_list: '☰ List', btn_data: '💾 Data',
@@ -406,7 +406,7 @@ Object.assign(I18N.ja, {
   folders_title: 'ドライブのフォルダ（このプロジェクト）', folder_none: 'まだ選んでいません', folder_pick: '選ぶ', folder_change: '変える',
   folders_hint_lab: 'ラボのドライブのフォルダを 1 回ずつ選んでください。「過去分」はラボのアカウントだけです。',
   folders_hint_personal: '記録の保存先を選んでください。写真のフォルダを選ばなければ、保存先の中に「写真」を作ります。',
-  fl_lab_masterFolder: 'マスター（ラボデータ）', fl_lab_driveFolder: '提出', fl_lab_photoFolder: '写真（みんな同じ）', fl_lab_archiveFolder: '過去分（ラボのアカウントだけ）',
+  fl_lab_masterFolder: 'マスター（ラボデータ）', fl_lab_driveFolder: '提出', fl_lab_photoFolder: '写真', fl_lab_archiveFolder: '過去分（ラボのアカウントだけ）',
   fl_my_driveFolder: '保存先', fl_my_photoFolder: '写真（任意）',
   submit: '⇪ 提出する（記録 + 写真）', submit_folder: '提出先：{n}', submitted: '「{f}」を提出しました。',
   submit_offline: '電波がないので今は送れません。記録はこの端末に残っています。電波のある所でもう一度押してください。',
@@ -471,7 +471,7 @@ Object.assign(I18N.zh, {
   folders_title: '网盘文件夹（这个项目）', folder_none: '还没选', folder_pick: '选择', folder_change: '更改',
   folders_hint_lab: '请把实验室网盘的文件夹各选一次。「過去分」只有实验室账号需要。',
   folders_hint_personal: '请选择记录的保存位置。不选照片文件夹的话，会在保存位置里建「写真」。',
-  fl_lab_masterFolder: 'マスター（实验室数据）', fl_lab_driveFolder: '提出', fl_lab_photoFolder: '写真（大家共用）', fl_lab_archiveFolder: '過去分（仅实验室账号）',
+  fl_lab_masterFolder: 'マスター（实验室数据）', fl_lab_driveFolder: '提出', fl_lab_photoFolder: '写真', fl_lab_archiveFolder: '過去分（仅实验室账号）',
   fl_my_driveFolder: '保存位置', fl_my_photoFolder: '照片（可选）',
   submit: '⇪ 提交（记录 + 照片）', submit_folder: '提交到：{n}', submitted: '已提交“{f}”。',
   submit_offline: '现在没有信号，发不出去。记录还在这台手机里，到有信号的地方再按一次。',
@@ -536,7 +536,7 @@ Object.assign(I18N.en, {
   folders_title: 'Drive folders (this project)', folder_none: 'Not chosen', folder_pick: 'Choose', folder_change: 'Change',
   folders_hint_lab: 'Choose each lab Drive folder once. “過去分” is only for the lab account.',
   folders_hint_personal: 'Choose where to save records. If no photo folder is chosen, “写真” is created inside it.',
-  fl_lab_masterFolder: 'マスター (lab data)', fl_lab_driveFolder: '提出 (submissions)', fl_lab_photoFolder: '写真 (shared photos)', fl_lab_archiveFolder: '過去分 (lab account only)',
+  fl_lab_masterFolder: 'マスター (lab data)', fl_lab_driveFolder: '提出 (submissions)', fl_lab_photoFolder: '写真 (photos)', fl_lab_archiveFolder: '過去分 (lab account only)',
   fl_my_driveFolder: 'Save folder', fl_my_photoFolder: 'Photos (optional)',
   submit: '⇪ Submit (records + photos)', submit_folder: 'Submit to: {n}', submitted: 'Submitted “{f}”.',
   submit_offline: 'No signal now. Your records stay on this device; tap again where there is signal.',
@@ -614,7 +614,7 @@ STATUS_COLORS.gone = '#5d4037';
 Object.assign(I18N.ja, {
   name_hint: '空欄のまま種名を入れて保存すると「年_種名N」（例：26_ヒヨドリ3）が自動で付きます。名前は年ごとに付け直します。',
   season_title: '{y} 年の記録', season_note: 'この年の備考', season_result: 'この年の結果',
-  nest_place_title: '巣（場所）', nest_place_hint: '位置・高さ・タイプなど、年が変わっても同じもの。巣材などは備考に書いてください。',
+  nest_place_title: '巣（位置）', nest_place_hint: '位置・高さ・タイプなど、年が変わっても同じもの。巣材などは備考に書いてください。',
   visits_year: '{y} 年の確認記録', past_years: 'これまでの年（押すとその年を表示）',
   st_unchecked: '{y} 年はまだ確認していません（最後に確認：{l} 年）', st_gone: '{y} 年に消失',
   gone_btn: '巣がなくなった（消失）', refound_btn: '再発見（また見つかった）',

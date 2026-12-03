@@ -1,4 +1,4 @@
-/* 巣記録 試作版 v0.15
+/* 巣記録 v1.0
  * 地図 + GPS + 巣 / 確認記録 + 修正履歴 + CSV 書き出し・読み込み + 多言語。
  * データはこの端末のブラウザ（IndexedDB、store.js）に保存。正式データは書き出した CSV。
  */
@@ -503,7 +503,7 @@ $('#nest-form').onsubmit = (ev) => {
     for (const [k, v] of Object.entries(sv)) cs += logEdit('seasons', s.season_id, k, s[k], v);
     if (cs) { Object.assign(s, sv, { updated_at: nowIso() }); c += cs; }
   }
-  // 巣（場所）
+  // 巣（位置）
   const vals = { category: $('#n-category').value || 'nest', mm_icon: iconValue(), nest_type: $('#n-type').value,
     height_m: numOrNull($('#n-height').value), site: $('#n-site').value.trim(), note: $('#n-note').value.trim() };
   let cn = 0;
@@ -746,7 +746,7 @@ async function buildZip(label) {
   zip.file(`seasons_${tag}.csv`, toCsv(db.seasons.slice().sort((a, b) => a.year - b.year), SEASON_COLS));
   zip.file(`visits_${tag}.csv`, toCsv(visitsForExport(), VISIT_COLS));
   zip.file(`summary_${tag}.csv`, toCsv(summaryRows(), SUMMARY_COLS));      // 1 つの巣・1 年 = 1 行（統計用・読み込みには使わない）
-  zip.file(`meta_${tag}.csv`, toCsv([{ key: 'survey_year', value: surveyYear() }, { key: 'app', value: 'nest-recorder v0.15' }], ['key', 'value']));
+  zip.file(`meta_${tag}.csv`, toCsv([{ key: 'survey_year', value: surveyYear() }, { key: 'app', value: 'nest-recorder v1.0' }], ['key', 'value']));
   zip.file(`edits_${tag}.csv`, toCsv(db.edits, EDIT_COLS));
   zip.file(`mymaps_${tag}.kmz`, kmz);
   const blob = await zip.generateAsync({ type: 'blob', mimeType: 'application/zip', compression: 'DEFLATE' });
@@ -763,7 +763,7 @@ $('#exp-all').onclick = exportAll;
 
 // ================= Google ドライブ（任意・drive.js） =================
 /* フォルダの役目（プロジェクトごと、⚙ で選ぶ）
- *  ラボ調査：masterFolder = マスター（A の置き場）、driveFolder = 提出、photoFolder = 写真（みんな同じ）、archiveFolder = 過去分（ラボのアカウントだけ）
+ *  ラボ調査：masterFolder = マスター（A の置き場）、driveFolder = 提出、photoFolder = 写真（メンバー全員の写真）、archiveFolder = 過去分（ラボのアカウントだけ）
  *  個人調査：driveFolder = 保存先、photoFolder = 写真（選ばなければ保存先の中に作る） */
 function driveMsg(s) { $('#drive-result').textContent = s; }
 function driveErrText(e) {
