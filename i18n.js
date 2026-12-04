@@ -674,3 +674,20 @@ Object.assign(I18N.en, {
   year_view: 'Showing {y} (adding to past records). Records made here belong to {y}.', year_back: 'Back to {y}',
   year_new: 'It is now {y}. Start the new survey year?', year_switched: 'Switched to the {y} survey to match the lab data.',
 });
+
+/* v1.0.1：端末へのバックアップに、まだドライブにない写真も入れる */
+Object.assign(I18N.ja, {
+  export_all: '⇩ 端末にバックアップ（ZIP：記録 + 写真）',
+  export_photos: 'ドライブに送っていない写真 {n} 枚も ZIP に入れました。',
+  import_photos: '写真 {n} 枚を戻しました。',
+});
+Object.assign(I18N.zh, {
+  export_all: '⇩ 备份到手机（ZIP：记录 + 照片）',
+  export_photos: '还没上传到云端硬盘的 {n} 张照片也放进了 ZIP。',
+  import_photos: '恢复了 {n} 张照片。',
+});
+Object.assign(I18N.en, {
+  export_all: '⇩ Back up to this device (ZIP: records + photos)',
+  export_photos: 'Also put {n} photos not yet on Drive into the ZIP.',
+  import_photos: 'Restored {n} photos.',
+});

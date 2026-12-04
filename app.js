@@ -1,4 +1,4 @@
-/* 巣記録 v1.0
+/* 巣記録 v1.0.1
  * 地図 + GPS + 巣 / 確認記録 + 修正履歴 + CSV 書き出し・読み込み + 多言語。
  * データはこの端末のブラウザ（IndexedDB、store.js）に保存。正式データは書き出した CSV。
  */
@@ -736,7 +736,7 @@ async function shareOrDownload(files) {
   return true;
 }
 /* 書き出しは 1 つの ZIP にまとめる：CSV 3 件（完全なバックアップ）+ KMZ（My Maps 用） */
-async function buildZip(label) {
+async function buildZip(label, photos = []) {
   const tag = `${label || rec() || 'XX'}_${compact().slice(0, 12)}`;
   const kmz = await buildKmz({ nests: kmzNests(db.nests), visitsOf: (id) => visitsIn(id, surveyYear()), optLabel,
     layerNames: { nest: optLabel('category', 'nest'), supplement: optLabel('category', 'supplement') },
@@ -746,17 +746,22 @@ async function buildZip(label) {
   zip.file(`seasons_${tag}.csv`, toCsv(db.seasons.slice().sort((a, b) => a.year - b.year), SEASON_COLS));
   zip.file(`visits_${tag}.csv`, toCsv(visitsForExport(), VISIT_COLS));
   zip.file(`summary_${tag}.csv`, toCsv(summaryRows(), SUMMARY_COLS));      // 1 つの巣・1 年 = 1 行（統計用・読み込みには使わない）
-  zip.file(`meta_${tag}.csv`, toCsv([{ key: 'survey_year', value: surveyYear() }, { key: 'app', value: 'nest-recorder v1.0' }], ['key', 'value']));
+  zip.file(`meta_${tag}.csv`, toCsv([{ key: 'survey_year', value: surveyYear() }, { key: 'app', value: 'nest-recorder v1.0.1' }], ['key', 'value']));
   zip.file(`edits_${tag}.csv`, toCsv(db.edits, EDIT_COLS));
   zip.file(`mymaps_${tag}.kmz`, kmz);
+  for (const [n, b] of photos) zip.file(`${PHOTO_FOLDER}/${n}`, b, { compression: 'STORE' });   // JPEG はもう圧縮されている
   const blob = await zip.generateAsync({ type: 'blob', mimeType: 'application/zip', compression: 'DEFLATE' });
   return { blob, name: `${safeName(projName())}_nest-records_${tag}.zip` };   // プロジェクト名を先頭に（v0.14〜）
 }
 function markExported() { db.lastExport = nowIso(); db.unexported = 0; save(); updateBadge(); showDataInfo(); }
+/* 端末へのバックアップには、まだドライブにない写真も「写真/」に入れる（v1.0.1〜。ドライブを使わない人の写真が端末の外に残るように） */
 async function exportAll() {
-  const { blob, name } = await buildZip();
+  const photos = [];
+  for (const p of pendingPhotos()) { const r = await storeGetPhoto(p.name).catch(() => null); if (r) photos.push([p.name, r.blob]); }
+  const { blob, name } = await buildZip(undefined, photos);
   const ok = await shareOrDownload([new File([blob], name, { type: 'application/zip' })]);
   if (ok) markExported();
+  driveMsg(ok && photos.length ? t('export_photos', { n: photos.length }) : '');
   return ok;
 }
 $('#exp-all').onclick = exportAll;
@@ -1277,13 +1282,16 @@ function mergeInto(list, key, items) {
   return { added, updated };
 }
 /* このツールの ZIP を展開。CSV があれば CSV だけを使う（KMZ は同じ内容で、確認記録が文字になっているため） */
-async function expandZips(files, bad) {
+async function expandZips(files, bad, photos = []) {
   const out = [];
   for (const f of files) {
     if (!/\.zip$/i.test(f.name)) { out.push(f); continue; }
     try {
       const zip = await JSZip.loadAsync(f);
       const entries = Object.values(zip.files).filter((e) => !e.dir && !/(^|\/)(__MACOSX|\.)/.test(e.name));
+      // 端末へのバックアップに入れた写真（写真/…）
+      for (const e of entries.filter((x) => x.name.startsWith(PHOTO_FOLDER + '/') && /\.(jpe?g|png|webp|heic|gif)$/i.test(x.name)))
+        photos.push({ name: e.name.split('/').pop(), blob: await e.async('blob') });
       const csvs = entries.filter((e) => /\.csv$/i.test(e.name));
       const use = csvs.length ? csvs : entries.filter((e) => /\.(kmz|kml)$/i.test(e.name));
       if (!use.length) { bad.push(f.name); continue; }
@@ -1310,10 +1318,27 @@ function applyDeletions() {
   db.seasons = db.seasons.filter((x) => !gone('seasons', x.season_id, x.updated_at) && !removed.includes(x.nest_id));
   return removed;
 }
+/* バックアップの ZIP の写真を端末に戻す。どの確認記録の写真かは、確認記録の photo_files から探す */
+async function restorePhotos(photos) {
+  let n = 0;
+  for (const ph of photos) {
+    if (photoMeta(ph.name) && await storeGetPhoto(ph.name).catch(() => null)) continue;   // もうある
+    const type = ph.blob.type || (/\.png$/i.test(ph.name) ? 'image/png' : 'image/jpeg');
+    await storePutPhoto(ph.name, { blob: ph.blob, type, original: ph.name, size: ph.blob.size, added_at: nowIso() });
+    photoUrls.delete(ph.name);
+    if (!photoMeta(ph.name)) {
+      const v = db.visits.find((x) => String(x.photo_files || '').split(/\s+/).includes(ph.name));
+      db.photos.push({ name: ph.name, nest_id: v?.nest_id || '', visit_id: v?.visit_id || '', added_at: nowIso() });
+    } else { const m = photoMeta(ph.name); delete m.local; }
+    n++;
+  }
+  return n;
+}
 async function importFiles(files, opt = {}) {
   const bad = []; const r = { n: 0, u: 0, v: 0, w: 0, k: [] };
   let fileYear = 0;
-  files = await expandZips(files, bad);
+  const photos = [];
+  files = await expandZips(files, bad, photos);
   for (const f of files) {
     if (/\.(kmz|kml)$/i.test(f.name)) {
       try {
@@ -1350,6 +1375,7 @@ async function importFiles(files, opt = {}) {
     } else bad.push(f.name);
   }
   db.edits.sort((a, b) => Date.parse(a.edited_at) - Date.parse(b.edited_at));
+  r.p = await restorePhotos(photos);
   migrateSeasons(db);                                             // 以前の形の CSV・KMZ（名前・種・結果が巣にある）
   const removed = applyDeletions();
   // ラボデータ（マスター）の調査の年が新しければ合わせる。メンバーの提出からは変えない
@@ -1362,6 +1388,7 @@ async function importFiles(files, opt = {}) {
   redrawMarkers(); updateYearUI();
   fitAll();
   const csvPart = r.n + r.u + r.v + r.w || !r.k.length ? [t('import_done', r)] : [];
+  if (r.p) csvPart.push(t('import_photos', { n: r.p }));
   if (removed.length || removed.visits) csvPart.push(t('import_removed', { n: removed.length, v: removed.visits }));
   $('#import-result').textContent = [...r.k, ...csvPart, ...(bad.length ? [t('import_bad', { f: bad.join(', ') })] : []), yearMsg]
     .filter(Boolean).join('\n');
