@@ -95,7 +95,7 @@ async function buildKmz({ nests, visitsOf, optLabel, layerNames, docName }) {
   const styleFor = (n) => {
     const lv = visitsOf(n.nest_id).slice(-1)[0];
     let code = n.mm_icon ? n.mm_icon.split('-')[0] : RESULT_TO_ICON[n.season_result] || '';
-    if (!code && lv) code = lv.status === 'fledged' ? '1769' : lv.status === 'failed' ? '1898' : '';
+    if (!code && lv) code = /^(ended\.)?fledged/.test(lv.status) ? '1769' : /^(ended\.)?failed$/.test(lv.status) ? '1898' : '';
     code = code || '1899';
     const color = n.mm_icon ? n.mm_icon.split('-')[1] : code === '1898' ? '000000' : '0288D1';
     const id = `icon-${code}-${color}`;
@@ -108,14 +108,14 @@ async function buildKmz({ nests, visitsOf, optLabel, layerNames, docName }) {
   };
   const placemark = (n) => {
     const vs = visitsOf(n.nest_id);
-    const lines = vs.map((v) => [mmDate(v.datetime), optLabel('status', v.status),
+    const lines = vs.map((v) => [mmDate(v.datetime), statusLabel(v.status),
       v.eggs != null ? `卵${v.eggs}` : '', v.chicks != null ? `雛${v.chicks}` : '',
-      v.adult ? `親:${optLabel('adult', v.adult)}` : '', v.note, v.photo_ids ? `写真:${v.photo_ids}` : ''].filter(Boolean).join(' '));
+      v.adult ? `親:${adultLabel(v.adult)}` : '', v.note, v.photo_ids ? `写真:${v.photo_ids}` : ''].filter(Boolean).join(' '));
     const desc = [n.mm_description, ...lines].filter(Boolean).join('\n');
     const data = {
       nest_id: n.nest_id, species: n.species, result: n.season_result,
       nest_type: n.nest_type ? optLabel('nest_type', n.nest_type) : '', height_m: n.height_m,
-      visits: vs.length, last_status: vs.length ? optLabel('status', vs[vs.length - 1].status) : '',
+      visits: vs.length, last_status: vs.length ? statusLabel(vs[vs.length - 1].status) : '',
       last_visit: vs.length ? vs[vs.length - 1].datetime : '', recorder: n.recorder, note: n.note,
     };
     const ext = Object.entries(data).filter(([, v]) => v !== '' && v != null)

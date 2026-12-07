@@ -202,3 +202,10 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 /* v1.1：hidden を付けたものは、display を指定していても必ず隠す */
 [hidden] { display: none !important; }
 #folder-parent { display: block; width: 100%; box-sizing: border-box; white-space: normal; height: auto; margin: 4px 0 8px; }
+/* v1.2：状態の木。段階は色付き、細分は少し下げて表示 */
+.chips.stage button { border-left: 5px solid var(--c, var(--line)); }
+.chips.stage button.on { background: var(--c, var(--accent)); border-color: var(--c, var(--accent)); color: #fff; }
+.row.tree-sub { padding-left: 14px; border-left: 2px solid var(--line); }
+.check { flex: 1; display: flex; align-items: center; gap: 6px; }
+details.tree-more { margin: 6px 0; padding: 4px 8px; border: 1px dashed var(--line); border-radius: 8px; }
+details.tree-more summary { cursor: pointer; color: var(--muted, #666); padding: 4px 0; }

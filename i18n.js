@@ -783,3 +783,53 @@ Object.assign(I18N.en, {
 Object.assign(I18N.ja, { unchecked_layer: 'この年まだ確認していない巣（灰色）', pending_layer: 'まだラボデータにない記録（オレンジの輪）' });
 Object.assign(I18N.zh, { unchecked_layer: '这一年还没确认的巢（灰色）', pending_layer: '还没进实验室数据的记录（橙色圈）' });
 Object.assign(I18N.en, { unchecked_layer: 'Nests not yet checked this year (grey)', pending_layer: 'Records not yet in lab data (orange ring)' });
+
+/* v1.2：状態の木（status.js） */
+Object.assign(I18N.ja, {
+  visibility: '巣の中', stage: '段階', stage_sub: '細かく', status_note: '状態の補足', ph_status_note: '選択肢にないことなど',
+  laying_incub: '産卵しながら抱卵している', laying_incub_short: '産卵しながら抱卵',
+  fail_causes: '失敗の原因（複数可）', unhatched: '未孵化の卵',
+  min_hint: '見えない・一部だけのときは、見えた数を入れる（「少なくとも」として記録）。',
+  parasite_title: '托卵（巣内寄生）があるとき', parasite_species: '托卵した種', ph_parasite: '例：カッコウ', parasite: '托卵',
+  adult_multi_hint: '親鳥は複数選べる。段階でわかること（抱卵など）は選ばなくてよい。',
+  legacy_status: '以前の状態：{s}（段階を選ぶと新しい形になる。選ばなければそのまま）',
+  gone_ask_fail: '巣がなくなった（伐採・落下）ようです。この巣を「消失」にしますか？（巣の画面の「再発見」で戻せる）',
+  first_egg: '初卵日',
+  fegg_manual: '手で入れた日。空欄にすると、確認記録から自動で出す。',
+  fegg_none: 'まだわからない（卵が見えると自動で推定する）。わかれば入れる。',
+  fegg_visit: '「初卵」の確認記録から：{d}',
+  fegg_est: '推定：{d}（{v} に卵 {n} 個、1 日 1 個として）。違えば入れ直す。',
+});
+Object.assign(I18N.zh, {
+  visibility: '巢里', stage: '阶段', stage_sub: '细分', status_note: '状态补充', ph_status_note: '选项里没有的情况等',
+  laying_incub: '边产卵边孵卵', laying_incub_short: '边产卵边孵卵',
+  fail_causes: '失败原因（可多选）', unhatched: '未孵化的卵',
+  min_hint: '看不到或只看到一部分时，填看到的数（记作“至少”）。',
+  parasite_title: '有巢寄生（托卵）时', parasite_species: '寄生的鸟种', ph_parasite: '例：大杜鹃', parasite: '巢寄生',
+  adult_multi_hint: '亲鸟可以多选。阶段已经说明的（孵卵等）不用选。',
+  legacy_status: '以前的状态：{s}（选择阶段就会换成新的形式，不选就保持原样）',
+  gone_ask_fail: '巢好像没了（砍伐・掉落）。要把这个巢标为“消失”吗？（可在巢的画面用“再发现”恢复）',
+  first_egg: '初卵日',
+  fegg_manual: '手动填的日期。清空后会根据访查记录自动推算。',
+  fegg_none: '还不知道（看到卵后会自动推算）。知道的话请填写。',
+  fegg_visit: '来自“初卵”的访查记录：{d}',
+  fegg_est: '推定：{d}（{v} 看到 {n} 枚卵，按每天 1 枚推算）。不对的话请重新填写。',
+});
+Object.assign(I18N.en, {
+  visibility: 'Inside view', stage: 'Stage', stage_sub: 'Detail', status_note: 'Status note', ph_status_note: 'Anything not in the options',
+  laying_incub: 'Incubating while laying', laying_incub_short: 'Incubating while laying',
+  fail_causes: 'Cause of failure (multiple)', unhatched: 'Unhatched eggs',
+  min_hint: 'If not (fully) visible, enter what you saw (recorded as “at least”).',
+  parasite_title: 'Brood parasitism', parasite_species: 'Parasite species', ph_parasite: 'e.g. Common cuckoo', parasite: 'Parasitism',
+  adult_multi_hint: 'Several adult behaviours can be chosen. No need to pick what the stage already says.',
+  legacy_status: 'Earlier status: {s} (choose a stage to switch to the new form; otherwise it stays)',
+  gone_ask_fail: 'The nest seems to be gone (cut down / fell). Mark this nest as gone? (“Found again” on the nest screen undoes it)',
+  first_egg: 'First egg date',
+  fegg_manual: 'Entered by hand. Clear it to calculate from the visits.',
+  fegg_none: 'Not known yet (estimated once eggs are seen). Enter it if you know.',
+  fegg_visit: 'From the “first egg” visit: {d}',
+  fegg_est: 'Estimated: {d} ({n} eggs on {v}, one egg a day). Correct it if wrong.',
+});
+Object.assign(I18N.ja, { fail_short: '原因' });
+Object.assign(I18N.zh, { fail_short: '原因' });
+Object.assign(I18N.en, { fail_short: 'Cause' });

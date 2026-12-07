@@ -1,4 +1,4 @@
-/* 巣記録 v1.1
+/* 巣記録 v1.2
  * 地図 + GPS + 巣 / 確認記録 + 修正履歴 + CSV 書き出し・読み込み + 多言語。
  * データはこの端末のブラウザ（IndexedDB、store.js）に保存。正式データは書き出した CSV。
  */
@@ -12,11 +12,13 @@ const NEST_COLS = ['nest_id', 'category', 'layer', 'created_at', 'updated_at', '
   'gps_lat', 'gps_lon', 'gps_accuracy_m', 'nest_type', 'height_m', 'site', 'note', 'first_year', 'gone_year', 'gone_at',
   'mm_icon', 'mm_description', 'photo_urls', 'mm_synced_at'];
 const VISIT_COLS = ['visit_id', 'nest_id', 'year', 'visit_no', 'datetime', 'recorder', 'status', 'eggs', 'chicks',
-  'adult', 'photo_ids', 'note', 'created_at', 'updated_at', 'photo_files'];
+  'adult', 'photo_ids', 'note', 'created_at', 'updated_at', 'photo_files',
+  // v1.2〜：状態の木（status.js）
+  'visibility', 'status_note', 'laying_incub', 'unhatched', 'fail_causes', 'parasite_eggs', 'parasite_chicks', 'parasite_species'];
 const MERGED_COLS = ['kind', 'id', 'name', 'modifiedTime'];
 const EDIT_COLS = ['edited_at', 'recorder', 'table', 'record_id', 'field', 'old_value', 'new_value'];
 const NUM_FIELDS = new Set(['lat', 'lon', 'gps_lat', 'gps_lon', 'gps_accuracy_m', 'height_m', 'eggs', 'chicks', 'visit_no',
-  'year', 'first_year', 'gone_year']);
+  'year', 'first_year', 'gone_year', 'unhatched', 'parasite_eggs', 'parasite_chicks']);
 
 // ================= データ =================
 let db = normalizeDb(null);      // 起動時に store.js から読み込む（boot）
@@ -141,7 +143,7 @@ function applyI18n() {
 function getChip(box) { return box.querySelector('button.on')?.dataset.value || ''; }
 function setChip(box, v) { box.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.value === v)); }
 document.addEventListener('click', (e) => {
-  const b = e.target.closest('.chips button'); if (!b) return;
+  const b = e.target.closest('.chips button'); if (!b || b.closest('[data-tree]')) return;
   if (b.classList.contains('chip-add')) {                  // 「＋ 新しい状態」
     const box = b.parentElement;
     const name = (prompt(t('new_status_prompt')) || '').trim();
@@ -269,7 +271,7 @@ function nestIcon(n) {
   const y = curYear(), st = nestState(n, y), v = nestView(n, y);
   const vs = visitsIn(n.nest_id, y), lv = vs[vs.length - 1];
   const code = (n.mm_icon || '').split('-')[0];
-  let color = lv ? STATUS_COLORS[lv.status] || STATUS_COLORS.unknown
+  let color = lv ? statusColor(lv.status)
     : RESULT_COLORS[v.season_result] || (code && !(typeof MM_ICONS !== 'undefined' && MM_ICONS[code]?.result) ? '#' + n.mm_icon.split('-')[1] : '#2f5d50');
   let label = n.loc_source === 'mymaps' ? RESULT_LABELS[v.season_result] || '' : n.nest_id.split('-').pop();
   if (code === '1502' && n.loc_source === 'mymaps') { color = '#e53935'; label = '★'; }   // My Maps のトビ関連（赤い星）
@@ -448,6 +450,8 @@ function fillNest(n) {
   $('#n-result').value = v.season_result;
   $('#n-species').value = v.species;
   $('#n-snote').value = v.season?.note || '';
+  $('#n-fegg').value = v.season?.first_egg_date || '';
+  showFirstEgg(n.nest_id, y);
   // これまでの年
   const ss = seasonsOf(n.nest_id).filter((s) => s.year !== y).reverse();
   $('#n-years').innerHTML = ss.map((s) => `<li data-year="${s.year}"><b>${s.year}</b> ${esc([s.name, s.species,
@@ -479,9 +483,9 @@ function fillNest(n) {
   $('#visit-items').innerHTML = vs.length ? vs.slice().reverse().map((v) => `
     <li data-visit="${esc(v.visit_id)}">
       <b>${t('visit_no', { n: nums.get(v) })}</b> ${fmtTime(v.datetime)}
-      <span class="tag" style="background:${STATUS_COLORS[v.status] || '#888'}">${esc(optLabel('status', v.status) || '—')}</span>
-      <small>${[v.eggs != null ? `${t('eggs')} ${v.eggs}` : '', v.chicks != null ? `${t('chicks')} ${v.chicks}` : '',
-        v.adult ? `${t('adult')}：${optLabel('adult', v.adult)}` : '', v.recorder,
+      <span class="tag" style="background:${statusColor(v.status)}">${esc(statusLabel(v.status) || '—')}</span>
+      <small>${[countText(v, 'eggs'), countText(v, 'chicks'), ...visitExtras(v),
+        v.adult ? `${t('adult')}：${adultLabel(v.adult)}` : '', v.recorder,
         String(v.photo_files || '').trim() ? `📷 ${String(v.photo_files).trim().split(/\s+/).length}` : ''].filter(Boolean).map(esc).join(' · ')}</small>
       ${v.note ? `<div class="v-note">${esc(v.note)}</div>` : ''}
     </li>`).join('') : `<li class="hint">${t('no_visits')}</li>`;
@@ -539,13 +543,23 @@ function updateNamePlaceholder() {
   $('#n-name').placeholder = auto ? t('name_auto', { n: auto }) : '';
 }
 $('#n-species').addEventListener('input', updateNamePlaceholder);
+/* 初卵日：手で入れていなければ、確認記録から（推定は「推定」と出す） */
+function showFirstEgg(nestId, y) {
+  const s = seasonOf(nestId, y), manual = s?.first_egg_date;
+  const fe = manual ? null : firstEgg(nestId, y);
+  const md = (d) => d.slice(5).replace('-', '/').replace(/^0/, '').replace('/0', '/');
+  $('#n-fegg-hint').textContent = manual ? t('fegg_manual')
+    : !fe ? t('fegg_none')
+    : fe.kind === 'visit' ? t('fegg_visit', { d: md(fe.date) })
+    : t('fegg_est', { d: md(fe.date), v: md(ymd(fe.from.datetime)), n: fe.from.eggs });
+}
 $('#nest-form').onsubmit = (ev) => {
   ev.preventDefault();
   const n = findNest(currentNest); if (!n) return;
   const species = $('#n-species').value.trim(), y = curYear();
   // この年の記録（年度記録）
   const sv = { name: $('#n-name').value.trim() || autoNestName(species, y, n.nest_id),
-    species, season_result: $('#n-result').value, note: $('#n-snote').value.trim() };
+    species, season_result: $('#n-result').value, note: $('#n-snote').value.trim(), first_egg_date: $('#n-fegg').value };
   let c = 0;
   let s = seasonOf(n.nest_id, y);
   if (s || Object.values(sv).some(Boolean)) {
@@ -621,10 +635,9 @@ function openVisit(id) {
   $('#v-no').value = no;
   $('#visit-title').textContent = `${displayName(findNest(currentNest))} · ${t('visit_no', { n: no })}`;
   $('#v-datetime').value = (v ? v.datetime : nowIso()).slice(0, 16);
-  setChip($('#v-status'), v?.status || '');
+  fillTree(v);
   $('#v-eggs').value = v?.eggs ?? '';
   $('#v-chicks').value = v?.chicks ?? '';
-  setChip($('#v-adult'), v?.adult || '');
   $('#v-photos').value = v?.photo_ids || '';
   discardNewPhotos();
   visitPhotoNames = (v?.photo_files || '').split(/\s+/).filter(Boolean);
@@ -632,6 +645,71 @@ function openVisit(id) {
   $('#v-note').value = v?.note || '';
   $('#v-delete').hidden = !v;
   $('#sheet-visit').hidden = false;
+}
+/* ---- 状態の木（v1.2〜、status.js）：見えるか → 段階 → 細分。失敗の原因と親鳥は複数選べる ---- */
+let vt = { vis: '', stage: '', sub: '', fail: new Set(), adult: new Set(), legacy: '', legacyAdult: [] };
+function fillTree(v) {
+  const sp = splitStatus(v?.status);
+  const adults = String(v?.adult || '').split(/\s+/).filter(Boolean);
+  vt = { vis: v?.visibility || '', stage: sp.legacy ? '' : sp.stage, sub: sp.legacy ? '' : sp.sub,
+    fail: new Set(String(v?.fail_causes || '').split(/\s+/).filter(Boolean)),
+    adult: new Set(adults.filter((c) => ADULT_OPTS.some(([x]) => x === c))),
+    legacy: sp.legacy ? v.status : '', legacyAdult: adults.filter((c) => !ADULT_OPTS.some(([x]) => x === c)) };
+  $('#v-li').checked = ['1', 1, true].includes(v?.laying_incub);
+  $('#v-snote').value = v?.status_note || '';
+  $('#v-unhatched').value = v?.unhatched ?? '';
+  $('#v-pspecies').value = v?.parasite_species || '';
+  $('#v-peggs').value = v?.parasite_eggs ?? '';
+  $('#v-pchicks').value = v?.parasite_chicks ?? '';
+  $('#v-para').open = !!(v?.parasite_species || (v?.parasite_eggs ?? '') !== '' || (v?.parasite_chicks ?? '') !== '');
+  renderTree();
+}
+function renderTree() {
+  const chip = (c, label, on, color) => `<button type="button" data-value="${esc(c)}" class="${on ? 'on' : ''}"` +
+    `${color ? ` style="--c:${color}"` : ''}>${esc(label)}</button>`;
+  $('#v-vis').innerHTML = VISIBILITY.map(([c, l]) => chip(c, lbl(l), vt.vis === c)).join('');
+  $('#v-stage').innerHTML = STAGES.map((x) => chip(x.code, lbl(x.label), vt.stage === x.code, x.color)).join('');
+  const st = findStage(vt.stage);
+  $('#v-sub-row').hidden = !st;
+  $('#v-sub').innerHTML = st ? [...st.subs, ...(st.code === 'none' ? [] : [SUB_OTHER])].map(([c, l]) => chip(c, lbl(l), vt.sub === c)).join('') : '';
+  $('#v-li-row').hidden = vt.stage !== 'laying';
+  $('#v-fail-row').hidden = !(vt.stage === 'ended' && vt.sub === 'failed');
+  $('#v-fail').innerHTML = FAIL_CAUSES.map(([c, l]) => chip(c, lbl(l), vt.fail.has(c))).join('');
+  $('#v-adult').innerHTML = ADULT_OPTS.map(([c, l]) => chip(c, lbl(l), vt.adult.has(c))).join('');
+  $('#v-unh-row').hidden = vt.stage !== 'nestling' && !$('#v-unhatched').value;
+  $('#v-min-hint').hidden = !(vt.vis === 'partial' || vt.vis === 'none');
+  $('#v-legacy').hidden = !(vt.legacy && !vt.stage);
+  $('#v-legacy').textContent = vt.legacy ? t('legacy_status', { s: optLabel('status', vt.legacy) }) : '';
+}
+$('#visit-form').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-tree] button'); if (!b) return;
+  const kind = b.parentElement.dataset.tree, c = b.dataset.value;
+  if (kind === 'vis') vt.vis = vt.vis === c ? '' : c;
+  else if (kind === 'stage') { vt.sub = ''; vt.stage = vt.stage === c ? '' : c; }   // もう一度押すと解除
+  else if (kind === 'sub') vt.sub = vt.sub === c ? '' : c;
+  else if (vt[kind].has(c)) vt[kind].delete(c); else vt[kind].add(c);
+  renderTree();
+});
+function treeValues() {
+  const failed = vt.stage === 'ended' && vt.sub === 'failed';
+  return {
+    status: vt.stage ? (vt.sub ? `${vt.stage}.${vt.sub}` : vt.stage) : vt.legacy,   // 段階を選ばなければ前の状態のまま
+    visibility: vt.vis, status_note: $('#v-snote').value.trim(),
+    laying_incub: vt.stage === 'laying' && $('#v-li').checked ? '1' : '',
+    fail_causes: failed ? [...vt.fail].join(' ') : '',
+    unhatched: numOrNull($('#v-unhatched').value),
+    parasite_species: $('#v-pspecies').value.trim(), parasite_eggs: numOrNull($('#v-peggs').value), parasite_chicks: numOrNull($('#v-pchicks').value),
+    adult: [...vt.adult, ...vt.legacyAdult].join(' '),
+  };
+}
+/* その年の結果を、確認記録から自動で付ける（巣立ち → 成功、失敗 → 失敗、使われていない → 未使用） */
+function syncResult(nestId, y) {
+  const r = autoResult(nestId, y); if (!r) return 0;
+  const s = ensureSeason(nestId, y);
+  if (s.season_result === r) return 0;
+  logEdit('seasons', s.season_id, 'season_result', s.season_result, r);
+  s.season_result = r; s.updated_at = nowIso();
+  return 1;
 }
 // 写真：この画面で選んだ名前の一覧。保存せずに閉じたら、新しく取り込んだ分は端末から消す
 let visitPhotoNames = [], visitPhotoNew = [];
@@ -692,8 +770,8 @@ $('#visit-form').onsubmit = (ev) => {
   const visitNo = old && old.visit_no != null && Number(old.visit_no) === noIn ? old.visit_no   // 変えていなければそのまま
     : noIn == null || noIn === autoVisitNo ? null : Math.max(1, Math.round(noIn));
   const vals = { visit_no: visitNo,
-    datetime: localInputToIso($('#v-datetime').value), status: getChip($('#v-status')),
-    eggs: numOrNull($('#v-eggs').value), chicks: numOrNull($('#v-chicks').value), adult: getChip($('#v-adult')),
+    datetime: localInputToIso($('#v-datetime').value), ...treeValues(),
+    eggs: numOrNull($('#v-eggs').value), chicks: numOrNull($('#v-chicks').value),
     photo_ids: $('#v-photos').value.trim(), photo_files: visitPhotoNames.join(' '), note: $('#v-note').value.trim() };
   const now = nowIso();
   if (currentVisit) {
@@ -713,9 +791,12 @@ $('#visit-form').onsubmit = (ev) => {
   }
   // 「巣なし」と記録したら、その年に消失とする（巣の画面の「再発見」で戻せる）
   const nest = findNest(currentNest);
-  if (vals.status === 'gone' && nest && !nest.gone_year) {
+  if ((vals.status === 'gone' || vals.status === 'none.gone') && nest && !nest.gone_year) {
     markGone(nest, vals.datetime); changed(0); alert(t('gone_auto', { y: curYear() }));
+  } else if (/(^| )(nest_removed|nest_fell)( |$)/.test(vals.fail_causes) && nest && !nest.gone_year && confirm(t('gone_ask_fail'))) {
+    markGone(nest, vals.datetime); changed(0);                  // 伐採・巣の落下で失敗したら、巣も消失にするか聞く
   }
+  if (syncResult(currentNest, curYear())) changed(0);
   refreshMarker(currentNest);
   openNest(currentNest);
 };
@@ -724,6 +805,7 @@ $('#v-delete').onclick = () => {
   if (!confirm(t('confirm_delete_visit'))) return;
   logEdit('visits', v.visit_id, '(deleted)', JSON.stringify(v), '');
   db.visits = db.visits.filter((x) => x !== v);
+  syncResult(currentNest, visitYear(v));
   changed();
   refreshMarker(currentNest);
   openNest(currentNest);
@@ -747,7 +829,7 @@ function renderList() {
       ${esc(v.species || (st === 'checked' ? t('no_species') : ''))}
       ${v.season_result ? `<span class="muted">· ${esc(optLabel('season_result', v.season_result))}</span>` : ''}${tag}
       ${n.nest_type ? `<span class="muted">· ${esc(optLabel('nest_type', n.nest_type))}</span>` : ''}
-      <small>${t('visits')} ${vs.length}${lv ? ` · ${t('last_visit')} ${fmtTime(lv.datetime)} ${esc(optLabel('status', lv.status))}` : ''}</small></li>`;
+      <small>${t('visits')} ${vs.length}${lv ? ` · ${t('last_visit')} ${fmtTime(lv.datetime)} ${esc(statusLabel(lv.status))}` : ''}</small></li>`;
   }).join('') : `<li class="hint">${t('no_nests')}</li>`;
 }
 $('#btn-list').onclick = () => { closeSheets(); renderList(); $('#sheet-list').hidden = false; };
@@ -797,7 +879,7 @@ async function buildZip(label, photos = []) {
   zip.file(`seasons_${tag}.csv`, toCsv(db.seasons.slice().sort((a, b) => a.year - b.year), SEASON_COLS));
   zip.file(`visits_${tag}.csv`, toCsv(visitsForExport(), VISIT_COLS));
   zip.file(`summary_${tag}.csv`, toCsv(summaryRows(), SUMMARY_COLS));      // 1 つの巣・1 年 = 1 行（統計用・読み込みには使わない）
-  zip.file(`meta_${tag}.csv`, toCsv([{ key: 'survey_year', value: surveyYear() }, { key: 'app', value: 'nest-recorder v1.1' }], ['key', 'value']));
+  zip.file(`meta_${tag}.csv`, toCsv([{ key: 'survey_year', value: surveyYear() }, { key: 'app', value: 'nest-recorder v1.2' }], ['key', 'value']));
   zip.file(`edits_${tag}.csv`, toCsv(db.edits, EDIT_COLS));
   zip.file(`mymaps_${tag}.kmz`, kmz);
   // v1.1〜：ラボデータには「まとめ済みのファイル」の一覧を入れる。だれが次に更新マスターをしても、同じ提出を二度読まない

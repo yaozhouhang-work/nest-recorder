@@ -10,9 +10,11 @@
  */
 'use strict';
 
-const SEASON_COLS = ['season_id', 'nest_id', 'year', 'name', 'species', 'season_result', 'note', 'recorder', 'created_at', 'updated_at'];
+const SEASON_COLS = ['season_id', 'nest_id', 'year', 'name', 'species', 'season_result', 'note', 'recorder', 'created_at', 'updated_at',
+  'first_egg_date'];   // v1.2〜：手で入れた初卵日
 const SUMMARY_COLS = ['year', 'name', 'nest_id', 'species', 'season_result', 'category', 'lat', 'lon', 'height_m', 'nest_type', 'site',
-  'visits', 'first_visit', 'last_visit', 'last_status', 'max_eggs', 'max_chicks', 'season_note', 'nest_note', 'gone_year'];
+  'visits', 'first_visit', 'last_visit', 'last_status', 'max_eggs', 'max_chicks', 'season_note', 'nest_note', 'gone_year',
+  'first_egg_date', 'first_egg_estimated', 'fail_causes', 'parasite'];   // v1.2〜
 const SEASON_FIELDS = ['name', 'species', 'season_result'];   // 以前は巣に入っていた、年ごとの項目
 
 let viewYear = null;             // 前の年を表示しているとき、その年（null = 調査の年）
@@ -111,8 +113,16 @@ function summaryRows() {
       category: n.category, lat: n.lat, lon: n.lon, height_m: n.height_m,
       nest_type: n.nest_type ? optLabel('nest_type', n.nest_type) : '', site: n.site,
       visits: vs.length, first_visit: vs[0]?.datetime || '', last_visit: lv?.datetime || '',
-      last_status: lv ? optLabel('status', lv.status) : '', max_eggs: mx('eggs'), max_chicks: mx('chicks'),
-      season_note: s.note, nest_note: n.note, gone_year: n.gone_year || '' });
+      last_status: lv ? statusLabel(lv.status) : '', max_eggs: mx('eggs'), max_chicks: mx('chicks'),
+      season_note: s.note, nest_note: n.note, gone_year: n.gone_year || '',
+      ...(() => {                                  // v1.2〜：初卵日（推定なら 1）・失敗の原因・托卵
+        const fe = firstEgg(n.nest_id, s.year), fv = vs.filter((v) => v.fail_causes).pop();
+        const para = vs.filter((v) => v.parasite_species || (v.parasite_eggs ?? '') !== '' || (v.parasite_chicks ?? '') !== '').pop();
+        return { first_egg_date: fe?.date || '', first_egg_estimated: fe?.kind === 'estimated' ? 1 : fe ? 0 : '',
+          fail_causes: fv ? failLabel(fv.fail_causes) : '',
+          parasite: para ? [para.parasite_species, (para.parasite_eggs ?? '') !== '' ? `${t('eggs')} ${para.parasite_eggs}` : '',
+            (para.parasite_chicks ?? '') !== '' ? `${t('chicks')} ${para.parasite_chicks}` : ''].filter(Boolean).join(' ') : '' };
+      })() });
   }
   return out;
 }

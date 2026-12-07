@@ -14,7 +14,7 @@
 </head>
 <body>
   <header id="topbar">
-    <span class="title"><span data-i18n="app_title"></span> <button id="proj-badge" class="proj-badge" hidden></button> <button id="year-badge" class="year-badge"></button> <small>v1.1</small></span>
+    <span class="title"><span data-i18n="app_title"></span> <button id="proj-badge" class="proj-badge" hidden></button> <button id="year-badge" class="year-badge"></button> <small>v1.2</small></span>
     <span class="top-right">
       <button id="unexported" class="badge" hidden></button>
       <span id="gps-status" class="gps off"></span>
@@ -61,6 +61,8 @@
       <datalist id="species-list"></datalist>
       <label class="row"><span data-i18n="name_label"></span><input id="n-name" autocomplete="off"></label>
       <p class="hint" data-i18n="name_hint"></p>
+      <label class="row"><span data-i18n="first_egg"></span><input id="n-fegg" type="date"></label>
+      <p class="hint" id="n-fegg-hint"></p>
       <label class="row" hidden><span data-i18n="season_result"></span><select id="n-result" data-options="season_result"></select></label>
       <label class="row" hidden><span data-i18n="season_note"></span><textarea id="n-snote" rows="2"></textarea></label>
       <h3 class="sub" data-i18n="nest_place_title"></h3>
@@ -96,10 +98,25 @@
     <form id="visit-form">
       <label class="row"><span data-i18n="visit_no_label"></span><input id="v-no" type="number" inputmode="numeric" min="1" step="1"></label>
       <label class="row"><span data-i18n="datetime"></span><input id="v-datetime" type="datetime-local" step="60" required></label>
-      <div class="row"><span data-i18n="status"></span><div id="v-status" class="chips" data-options="status"></div></div>
+      <!-- v1.2〜：状態は木の形で選ぶ（見えるか → 段階 → 細分）。status.js -->
+      <div class="row"><span data-i18n="visibility"></span><div id="v-vis" class="chips" data-tree="vis"></div></div>
+      <div class="row"><span data-i18n="stage"></span><div id="v-stage" class="chips stage" data-tree="stage"></div></div>
+      <div class="row tree-sub" id="v-sub-row"><span data-i18n="stage_sub"></span><div id="v-sub" class="chips" data-tree="sub"></div></div>
+      <label class="row tree-sub" id="v-li-row"><span></span><span class="check"><input type="checkbox" id="v-li"> <span data-i18n="laying_incub"></span></span></label>
+      <div class="row tree-sub" id="v-fail-row"><span data-i18n="fail_causes"></span><div id="v-fail" class="chips" data-tree="fail"></div></div>
+      <label class="row"><span data-i18n="status_note"></span><input id="v-snote" data-i18n-ph="ph_status_note" autocomplete="off"></label>
+      <p class="hint" id="v-legacy" hidden></p>
       <label class="row"><span data-i18n="eggs"></span><input id="v-eggs" type="number" inputmode="numeric" min="0" step="1"></label>
       <label class="row"><span data-i18n="chicks"></span><input id="v-chicks" type="number" inputmode="numeric" min="0" step="1"></label>
-      <div class="row"><span data-i18n="adult"></span><div id="v-adult" class="chips" data-options="adult"></div></div>
+      <p class="hint" id="v-min-hint" data-i18n="min_hint" hidden></p>
+      <label class="row" id="v-unh-row"><span data-i18n="unhatched"></span><input id="v-unhatched" type="number" inputmode="numeric" min="0" step="1"></label>
+      <details id="v-para" class="tree-more"><summary data-i18n="parasite_title"></summary>
+        <label class="row"><span data-i18n="parasite_species"></span><input id="v-pspecies" data-i18n-ph="ph_parasite" autocomplete="off"></label>
+        <label class="row"><span data-i18n="eggs"></span><input id="v-peggs" type="number" inputmode="numeric" min="0" step="1"></label>
+        <label class="row"><span data-i18n="chicks"></span><input id="v-pchicks" type="number" inputmode="numeric" min="0" step="1"></label>
+      </details>
+      <div class="row"><span data-i18n="adult"></span><div id="v-adult" class="chips" data-tree="adult"></div></div>
+      <p class="hint" data-i18n="adult_multi_hint"></p>
       <label class="row"><span data-i18n="photo_ids"></span><input id="v-photos" data-i18n-ph="ph_photo"></label>
       <div class="row"><span data-i18n="photo_files"></span><div>
         <div id="v-photo-list" class="photo-list"></div>
@@ -304,6 +321,7 @@
   <script src="photos.js"></script>
   <script src="offline.js"></script>
   <script src="seasons.js"></script>
+  <script src="status.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
