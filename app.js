@@ -1,8 +1,13 @@
-/* 巣記録 v1.2
+/* 巣記録 v1.2.1
  * 地図 + GPS + 巣 / 確認記録 + 修正履歴 + CSV 書き出し・読み込み + 多言語。
  * データはこの端末のブラウザ（IndexedDB、store.js）に保存。正式データは書き出した CSV。
  */
 'use strict';
+
+/* 古い画面（index.html）と新しい app.js が混ざって読まれたら、1 回だけ読み直す（v1.2.1〜） */
+if (!document.getElementById('v-vis') || typeof statusLabel !== 'function') {
+  if (!sessionStorage.getItem('nest-recorder.reloaded')) { sessionStorage.setItem('nest-recorder.reloaded', '1'); location.reload(); }
+} else sessionStorage.removeItem('nest-recorder.reloaded');
 
 const REMIND_EVERY = 5;                         // 未書き出しの変更がこの件数ごとに催促
 const DEFAULT_VIEW = { lat: 43.07, lon: 141.34, zoom: 12 };
