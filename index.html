@@ -14,7 +14,7 @@
 </head>
 <body>
   <header id="topbar">
-    <span class="title"><span data-i18n="app_title"></span> <button id="proj-badge" class="proj-badge" hidden></button> <button id="year-badge" class="year-badge"></button> <small>v1.0.1</small></span>
+    <span class="title"><span data-i18n="app_title"></span> <button id="proj-badge" class="proj-badge" hidden></button> <button id="year-badge" class="year-badge"></button> <small>v1.1</small></span>
     <span class="top-right">
       <button id="unexported" class="badge" hidden></button>
       <span id="gps-status" class="gps off"></span>
@@ -54,14 +54,15 @@
     </div>
     <details id="n-details" class="nest-details"><summary data-i18n="nest_info"></summary>
     <form id="nest-form">
+      <!-- v1.1〜：本年の結果・年の備考・巣の備考は画面に出さない（今までの値は残り、保存しても変わらない） -->
       <h3 class="sub" id="season-title"></h3>
       <label class="row"><span data-i18n="species"></span>
         <input id="n-species" list="species-list" data-i18n-ph="ph_species" autocomplete="off"></label>
       <datalist id="species-list"></datalist>
       <label class="row"><span data-i18n="name_label"></span><input id="n-name" autocomplete="off"></label>
       <p class="hint" data-i18n="name_hint"></p>
-      <label class="row"><span data-i18n="season_result"></span><select id="n-result" data-options="season_result"></select></label>
-      <label class="row"><span data-i18n="season_note"></span><textarea id="n-snote" rows="2"></textarea></label>
+      <label class="row" hidden><span data-i18n="season_result"></span><select id="n-result" data-options="season_result"></select></label>
+      <label class="row" hidden><span data-i18n="season_note"></span><textarea id="n-snote" rows="2"></textarea></label>
       <h3 class="sub" data-i18n="nest_place_title"></h3>
       <p class="hint" data-i18n="nest_place_hint"></p>
       <div class="row ro"><span data-i18n="location"></span><b id="n-loc"></b></div>
@@ -73,7 +74,7 @@
       <label class="row"><span data-i18n="nest_type"></span><select id="n-type" data-options="nest_type"></select></label>
       <label class="row"><span data-i18n="height_m"></span><input id="n-height" type="number" inputmode="decimal" step="0.1" min="0"></label>
       <label class="row"><span data-i18n="site"></span><input id="n-site" data-i18n-ph="ph_site"></label>
-      <label class="row"><span data-i18n="note"></span><textarea id="n-note" rows="2"></textarea></label>
+      <label class="row" hidden><span data-i18n="note"></span><textarea id="n-note" rows="2"></textarea></label>
       <p class="hint" data-i18n="drag_hint"></p>
       <div class="actions">
         <button type="button" id="n-delete" class="danger" data-i18n="delete"></button>
@@ -142,7 +143,7 @@
     </div>
     <p class="hint" id="exp-last"></p>
     <p class="hint" id="drive-result"></p>
-    <!-- ラボ管理：ラボのアカウント（マスターに書き込める）だけ -->
+    <!-- ラボ管理：マスターに書き込めるアカウント（v1.1〜 メンバー全員）。整理はラボのアカウントだけ -->
     <div id="sec-admin" hidden>
       <hr>
       <h3 class="sub" data-i18n="admin_title"></h3>
@@ -150,6 +151,7 @@
       <div class="actions col">
         <button id="m-update" class="primary" data-i18n="m_update"></button>
         <button id="m-dup" class="wide"></button>
+        <button id="m-tidy" class="wide" data-i18n="m_tidy" hidden></button>
       </div>
       <p class="hint" id="m-result"></p>
     </div>
@@ -215,7 +217,7 @@
     <h3>初めて使うとき</h3>
     <ul>
       <li>ホーム画面に追加し、次からはそのアイコンから開く</li>
-      <li>「新しく始める」→ 記録者コードを入れる → ⚙ で「マスター」「提出」「写真」のフォルダを選ぶ →「読み込む」</li>
+      <li>「新しく始める」を押すと、記録者コード →「巣記録」フォルダ →「読み込む」の順に、赤い枠で案内が出る</li>
       <li>ログインできないときは、管理者にアカウントを登録してもらう</li>
     </ul>
 
@@ -223,6 +225,7 @@
     <ul>
       <li>シークレットモードは使わない。ブラウザのサイトデータも消さない（提出していない記録が消える）</li>
       <li>機種変更の前に、必ず提出する</li>
+      <li>オレンジの輪が付いた巣は、まだラボデータに入っていない記録。提出して、だれかが「更新マスター」を押すと消える</li>
       <li>巣がなくなったときは「消失」にする。「削除」は間違えて登録した巣だけに使う</li>
       <li>卵数・雛数：0 個だと確かめたら 0 を入れる。空欄は「数えていない」</li>
     </ul>
@@ -234,6 +237,7 @@
   <!-- 設定 -->
   <section id="sheet-settings" class="sheet" hidden>
     <div class="sheet-head"><strong data-i18n="settings"></strong><button class="close" data-close>✕</button></div>
+    <div id="setup-guide" class="setup-guide" hidden><span id="setup-text"></span><button type="button" id="setup-go" class="primary" data-i18n="a_banner_load" hidden></button></div>
     <div id="proj-section" hidden>
       <h3 class="sub" data-i18n="proj_title"></h3>
       <label class="row"><span data-i18n="proj_current"></span><select id="s-proj"></select></label>
@@ -248,6 +252,7 @@
     <div id="folder-section" hidden>
       <h3 class="sub" data-i18n="folders_title"></h3>
       <p class="hint" id="folders-hint"></p>
+      <button type="button" id="folder-parent" class="primary wide" data-i18n="folder_parent" hidden></button>
       <ul id="folder-list" class="folder-list"></ul>
     </div>
     <hr>

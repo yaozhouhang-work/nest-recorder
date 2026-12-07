@@ -691,3 +691,95 @@ Object.assign(I18N.en, {
   export_photos: 'Also put {n} photos not yet on Drive into the ZIP.',
   import_photos: 'Restored {n} photos.',
 });
+
+/* v1.1：更新マスターはマスターに書き込めるアカウントならだれでも。ファイルを移す「整理」はラボのアカウントだけ */
+Object.assign(I18N.ja, {
+  admin_title: 'ラボデータをまとめる',
+  admin_hint: '「提出」の新しい記録と今のラボデータをまとめて、新しいラボデータを「マスター」に置きます。まとめたファイルは記録しておくので、次にだれがまとめても二度読みません。',
+  m_need_folders: '⚙ で「マスター」と「提出」のフォルダを選んでください。',
+  m_not_admin: 'このアカウントは「マスター」に書き込めません。管理者に共有の設定を頼んでください。',
+  m_confirm: '今のラボデータ {a} と、まだまとめていないファイル {n} 件をまとめて、新しいラボデータを作ります。よろしいですか？',
+  m_tidy: '🗂 整理（まとめ済みのファイルを「過去分」へ）',
+  m_tidy_need_folders: '⚙ で「マスター」「提出」「過去分」のフォルダを選んでください。',
+  m_tidy_nothing: '移すファイルはありません。',
+  m_tidy_confirm: '古いラボデータ {a} 件と、まとめ済みの提出 {n} 件を「過去分」へ移します。よろしいですか？',
+  m_tidy_moving: '「過去分」へ移しています… {i} / {n}', m_tidy_done: '{n} 件を「過去分」へ移しました。',
+  m_need_full: '「整理」には、ドライブ全体の権限が必要です（手で置いたファイルも移すため）。もう一度押して、Google の画面ですべての項目にチェックを入れてください。',
+  folders_hint_lab: 'ラボのドライブのフォルダを選んでください。',
+  fl_lab_archiveFolder: '過去分（ラボのアカウントだけ）',
+  year_menu_lab: '新しい年は、「マスター」に書き込めるアカウントで始めます。始まったら、ほかの人はラボデータを読み込む（上部の「確認」）と切り替わります。',
+});
+Object.assign(I18N.zh, {
+  admin_title: '合并实验室数据',
+  admin_hint: '把「提出」里新的记录和现在的实验室数据合并，生成新的实验室数据放进「マスター」。合并过的文件会记下来，之后不管谁来合并都不会重复读。',
+  m_need_folders: '请在 ⚙ 里选择「マスター」和「提出」文件夹。',
+  m_not_admin: '这个账号不能写入「マスター」。请找维护者设置共享权限。',
+  m_confirm: '把现在的实验室数据 {a} 和还没合并的 {n} 个文件合并，生成新的实验室数据。确定吗？',
+  m_tidy: '🗂 整理（把合并过的文件移到「過去分」）',
+  m_tidy_need_folders: '请在 ⚙ 里选择「マスター」「提出」「過去分」文件夹。',
+  m_tidy_nothing: '没有要移动的文件。',
+  m_tidy_confirm: '把旧的实验室数据 {a} 个和合并过的提交 {n} 个移到「過去分」。确定吗？',
+  m_tidy_moving: '正在移到「過去分」… {i} / {n}', m_tidy_done: '已把 {n} 个文件移到「過去分」。',
+  m_need_full: '「整理」需要整个网盘的权限（为了把手动放进去的文件也移走）。请再按一次，在 Google 的画面里勾选全部项目。',
+  folders_hint_lab: '请选择实验室网盘的文件夹。',
+  fl_lab_archiveFolder: '過去分（只有实验室账号用）',
+  year_menu_lab: '新的一年要用能写入「マスター」的账号开始。开始后，其他人拉取实验室数据（上方的“确认”）就会切换。',
+});
+Object.assign(I18N.en, {
+  admin_title: 'Combine lab data',
+  admin_hint: 'Combines new records in “提出” with the current lab data and puts new lab data in “マスター”. Combined files are recorded, so whoever combines next never reads them twice.',
+  m_need_folders: 'Choose the “マスター” and “提出” folders in ⚙.',
+  m_not_admin: 'This account cannot write to “マスター”. Ask the admin to share it with you.',
+  m_confirm: 'Combine the current lab data {a} with {n} files not yet combined into new lab data?',
+  m_tidy: '🗂 Tidy up (move combined files to “過去分”)',
+  m_tidy_need_folders: 'Choose the “マスター”, “提出” and “過去分” folders in ⚙.',
+  m_tidy_nothing: 'Nothing to move.',
+  m_tidy_confirm: 'Move {a} old lab data files and {n} combined submissions to “過去分”?',
+  m_tidy_moving: 'Moving to “過去分”… {i} / {n}', m_tidy_done: 'Moved {n} files to “過去分”.',
+  m_need_full: '“Tidy up” needs full Drive access (to move files placed by hand too). Tap again and tick every item on the Google screen.',
+  folders_hint_lab: 'Choose the lab Drive folders.',
+  fl_lab_archiveFolder: '過去分 (lab account only)',
+  year_menu_lab: 'A new year is started by an account that can write to “マスター”. Others switch when they load the lab data (“Check” at the top).',
+});
+Object.assign(I18N.ja, {
+  folder_parent: '📁「巣記録」フォルダを選ぶ（中の 4 つをまとめて設定）',
+  folder_parent_done: '「{n}」の中のフォルダをすべて設定しました。',
+  folder_parent_missing: '設定できたフォルダ：{f}\n見つからなかったフォルダ：{m}\n見つからなかったものは、下の一覧から 1 つずつ選んでください。',
+  folder_parent_none: '「{n}」の中に「マスター」「提出」「写真」が見つかりません。その 1 つ上の「巣記録」フォルダを選んでください。',
+});
+Object.assign(I18N.zh, {
+  folder_parent: '📁 选择「巣記録」文件夹（里面的 4 个一起设好）',
+  folder_parent_done: '已设好「{n}」里的全部文件夹。',
+  folder_parent_missing: '已设好的文件夹：{f}\n没找到的文件夹：{m}\n没找到的请在下面的列表里单独选择。',
+  folder_parent_none: '在「{n}」里没找到「マスター」「提出」「写真」。请选它上一层的「巣記録」文件夹。',
+});
+Object.assign(I18N.en, {
+  folder_parent: '📁 Choose the “巣記録” folder (sets the 4 folders inside)',
+  folder_parent_done: 'Set all the folders inside “{n}”.',
+  folder_parent_missing: 'Set: {f}\nNot found: {m}\nChoose the missing ones one by one in the list below.',
+  folder_parent_none: 'No “マスター”, “提出” or “写真” inside “{n}”. Choose the “巣記録” folder one level up.',
+});
+Object.assign(I18N.ja, {
+  setup_recorder: 'はじめの設定 {i}/{n}：自分の記録者コード（アルファベット 2〜4 文字）を、赤い枠のところに入れてください。',
+  setup_folders: 'はじめの設定 {i}/{n}：赤い枠のボタンを押して、ラボのドライブの「巣記録」フォルダを選んでください（Google のログインが出ます）。',
+  setup_pull: 'はじめの設定 {i}/{n}：ラボデータ（これまでの巣）を読み込みます。',
+  setup_banner_recorder: '記録者コードがまだありません。', setup_banner_folders: 'ラボのフォルダがまだ選ばれていません。', setup_go: '設定する',
+  setup_pull_ask: '続けて、ラボデータ（これまでの巣）を読み込みますか？', setup_later: 'あとで',
+});
+Object.assign(I18N.zh, {
+  setup_recorder: '初始设置 {i}/{n}：请在红框处填入自己的记录者代码（2〜4 个字母）。',
+  setup_folders: '初始设置 {i}/{n}：请按红框里的按钮，选择实验室网盘里的「巣記録」文件夹（会出现 Google 登录）。',
+  setup_pull: '初始设置 {i}/{n}：读入实验室数据（以前的巢）。',
+  setup_banner_recorder: '还没有记录者代码。', setup_banner_folders: '还没选实验室的文件夹。', setup_go: '去设置',
+  setup_pull_ask: '要接着读入实验室数据（以前的巢）吗？', setup_later: '以后再说',
+});
+Object.assign(I18N.en, {
+  setup_recorder: 'Setup {i}/{n}: enter your recorder code (2–4 letters) in the red box.',
+  setup_folders: 'Setup {i}/{n}: tap the button in the red box and choose the lab “巣記録” Drive folder (Google sign-in will appear).',
+  setup_pull: 'Setup {i}/{n}: load the lab data (earlier nests).',
+  setup_banner_recorder: 'No recorder code yet.', setup_banner_folders: 'Lab folders not chosen yet.', setup_go: 'Set up',
+  setup_pull_ask: 'Load the lab data (earlier nests) now?', setup_later: 'Later',
+});
+Object.assign(I18N.ja, { unchecked_layer: 'この年まだ確認していない巣（灰色）', pending_layer: 'まだラボデータにない記録（オレンジの輪）' });
+Object.assign(I18N.zh, { unchecked_layer: '这一年还没确认的巢（灰色）', pending_layer: '还没进实验室数据的记录（橙色圈）' });
+Object.assign(I18N.en, { unchecked_layer: 'Nests not yet checked this year (grey)', pending_layer: 'Records not yet in lab data (orange ring)' });

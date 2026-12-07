@@ -17,8 +17,9 @@ const DRIVE_CONFIG = {
 };
 const DRIVE_READ_SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file ' + DRIVE_READ_SCOPE;
-/* v0.14.2：「更新マスター」のときだけ、ラボのアカウントに全体の権限を追加で求める。
- * drive.file では、手で置いた ZIP（このツールが作っていないファイル）を「過去分」へ移せなかったため */
+/* v0.14.2〜：ファイルを「過去分」へ移すときだけ、ラボのアカウントに全体の権限を追加で求める。
+ * drive.file では、手で置いた ZIP（このツールが作っていないファイル）を移せないため。
+ * v1.1〜：移すのは「整理」ボタン（ラボのアカウントだけ）。更新マスターはこの権限なしでできる */
 const DRIVE_FULL_SCOPE = 'https://www.googleapis.com/auth/drive';
 const APP_MARK = "appProperties has { key='nestRecorder' and value='1' }";   // このツールが作ったフォルダの印
 const FOLDER_MIME = 'application/vnd.google-apps.folder';
@@ -164,8 +165,23 @@ async function driveMove(fileId, toFolder) {
 /* フォルダの中の ZIP を新しい順に（読み取り権限があれば、他の人が置いたものも見える） */
 async function driveListZips(folderId) {
   const q = encodeURIComponent(`'${folderId}' in parents and trashed=false and (mimeType='application/zip' or mimeType='application/x-zip-compressed' or name contains '.zip')`);
-  const res = await driveFetch(`https://www.googleapis.com/drive/v3/files?q=${q}&orderBy=modifiedTime desc&pageSize=50` +
-    '&fields=files(id,name,modifiedTime,size)&supportsAllDrives=true&includeItemsFromAllDrives=true');
+  // v1.1〜：まとめた提出を移さなくなったので、ファイルが増える。ページをたどってすべて取る
+  const out = []; let page = '';
+  for (let i = 0; i < 20; i++) {
+    const res = await driveFetch(`https://www.googleapis.com/drive/v3/files?q=${q}&orderBy=modifiedTime desc&pageSize=200` +
+      `&fields=nextPageToken,files(id,name,modifiedTime,size)&supportsAllDrives=true&includeItemsFromAllDrives=true${page ? '&pageToken=' + page : ''}`);
+    const j = await res.json();
+    out.push(...(j.files || []));
+    if (!j.nextPageToken) break;
+    page = j.nextPageToken;
+  }
+  return out;
+}
+/* フォルダの直下のフォルダ（名前で四つのフォルダを探すため。v1.1〜） */
+async function driveListFolders(parentId) {
+  const q = encodeURIComponent(`'${parentId}' in parents and mimeType='${FOLDER_MIME}' and trashed=false`);
+  const res = await driveFetch(`https://www.googleapis.com/drive/v3/files?q=${q}&pageSize=200&fields=files(id,name)` +
+    '&supportsAllDrives=true&includeItemsFromAllDrives=true');
   return (await res.json()).files || [];
 }
 async function driveDownload(id, name) {
@@ -176,6 +192,11 @@ async function driveDownload(id, name) {
 }
 /* このアカウントがフォルダにファイルを入れられるか（ラボのアカウントかどうかの判定に使う。v0.14〜） */
 async function driveCanWrite(folderId) {
-  const res = await driveFetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(folderId)}?fields=capabilities(canAddChildren)&supportsAllDrives=true`);
-  return !!(await res.json()).capabilities?.canAddChildren;
+  return (await driveFolderInfo(folderId)).write;
+}
+/* write = ファイルを入れられる（更新マスターができる）、owner = フォルダの持ち主（ラボのアカウント。整理と新しい年） */
+async function driveFolderInfo(folderId) {
+  const res = await driveFetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(folderId)}?fields=ownedByMe,capabilities(canAddChildren)&supportsAllDrives=true`);
+  const j = await res.json();
+  return { write: !!j.capabilities?.canAddChildren, owner: !!j.ownedByMe };
 }

@@ -1,4 +1,4 @@
-# 巣記録 Nest Recorder（v1.0.1）
+# 巣記録 Nest Recorder（v1.1）
 
 スマホのブラウザで使う野外の巣記録ツール。iPhone / Android どちらでも動きます。
 

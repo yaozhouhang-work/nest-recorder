@@ -1,4 +1,4 @@
-/* 巣記録 v1.0.1
+/* 巣記録 v1.1
  * 地図 + GPS + 巣 / 確認記録 + 修正履歴 + CSV 書き出し・読み込み + 多言語。
  * データはこの端末のブラウザ（IndexedDB、store.js）に保存。正式データは書き出した CSV。
  */
@@ -13,6 +13,7 @@ const NEST_COLS = ['nest_id', 'category', 'layer', 'created_at', 'updated_at', '
   'mm_icon', 'mm_description', 'photo_urls', 'mm_synced_at'];
 const VISIT_COLS = ['visit_id', 'nest_id', 'year', 'visit_no', 'datetime', 'recorder', 'status', 'eggs', 'chicks',
   'adult', 'photo_ids', 'note', 'created_at', 'updated_at', 'photo_files'];
+const MERGED_COLS = ['kind', 'id', 'name', 'modifiedTime'];
 const EDIT_COLS = ['edited_at', 'recorder', 'table', 'record_id', 'field', 'old_value', 'new_value'];
 const NUM_FIELDS = new Set(['lat', 'lon', 'gps_lat', 'gps_lon', 'gps_accuracy_m', 'height_m', 'eggs', 'chicks', 'visit_no',
   'year', 'first_year', 'gone_year']);
@@ -62,7 +63,7 @@ const numOrNull = (v) => (v === '' || v == null || Number.isNaN(Number(v)) ? nul
 function rec() { return db.settings.recorder; }
 function requireRecorder() {
   if (rec()) return true;
-  alert(t('need_recorder')); openSettings(); return false;
+  alert(t('need_recorder')); goSetup(); return false;
 }
 
 function newNestId() {
@@ -200,9 +201,12 @@ const makeLayer = (name) => {
 };
 const map = L.map('map', { zoomControl: true, maxZoom: MAP_MAX_ZOOM });
 const layers = Object.fromEntries(Object.keys(LAYER_DEFS).map((k) => [k, makeLayer(k)]));
-layers['地理院 標準'].addTo(map);
-let baseName = '地理院 標準';
-map.on('baselayerchange', (e) => { baseName = e.name; });
+// 地図の種類：既定は写真（v1.1〜）。選んだものはこの端末に覚えておく
+const BASE_KEY = 'nest-recorder.basemap';
+let baseName = (() => { try { return localStorage.getItem(BASE_KEY); } catch { return null; } })();
+if (!layers[baseName]) baseName = '地理院 写真';
+layers[baseName].addTo(map);
+map.on('baselayerchange', (e) => { baseName = e.name; try { localStorage.setItem(BASE_KEY, e.name); } catch {} });
 const layerCtl = L.control.layers(layers, null, { position: 'topright' }).addTo(map);
 const offLayer = L.layerGroup().addTo(map);          // オフライン用に保存した範囲（点線の枠）
 function drawOffAreas() {
@@ -225,6 +229,35 @@ function refreshLayerLabels() {
   layerCtl.addOverlay(offLayer, t('off_layer'));
   layerCtl.removeLayer(goneLayer);
   layerCtl.addOverlay(goneLayer, t('gone_layer'));
+  layerCtl.removeLayer(uncheckedLayer);
+  layerCtl.addOverlay(uncheckedLayer, t('unchecked_layer'));
+  layerCtl.removeLayer(pendingLayer);
+  if (projType() === 'lab' && driveEnabled()) layerCtl.addOverlay(pendingLayer, t('pending_layer'));
+}
+/* v1.1〜：「往年の未確認の巣」と「まだマスターにない記録」は別のレイヤー。表示する・しないはこの端末に覚えておく */
+const OVL_KEY = 'nest-recorder.overlays';
+const ovl = (() => { try { return JSON.parse(localStorage.getItem(OVL_KEY)) || {}; } catch { return {}; } })();
+const uncheckedLayer = L.layerGroup(), pendingLayer = L.layerGroup();
+if (ovl.unchecked !== false) uncheckedLayer.addTo(map);
+if (ovl.pending !== false) pendingLayer.addTo(map);
+function saveOvl(e, on) {
+  const k = e.layer === uncheckedLayer ? 'unchecked' : e.layer === pendingLayer ? 'pending' : '';
+  if (!k) return;
+  ovl[k] = on; try { localStorage.setItem(OVL_KEY, JSON.stringify(ovl)); } catch {}
+}
+map.on('overlayadd', (e) => saveOvl(e, true));
+map.on('overlayremove', (e) => saveOvl(e, false));
+/* まだマスターにない記録：最後に読み込んだラボデータに、その巣・その年の記録・確認記録がない（または、こちらの方が新しい） */
+function notInMaster(n) {
+  const m = db.inMaster; if (!m) return true;
+  const newer = (map0, id, upd) => !(id in map0) || Date.parse(upd || 0) > Date.parse(map0[id] || 0);
+  if (newer(m.nests, n.nest_id, n.updated_at)) return true;
+  return db.visits.some((v) => v.nest_id === n.nest_id && newer(m.visits, v.visit_id, v.updated_at)) ||
+    db.seasons.some((x) => x.nest_id === n.nest_id && newer(m.seasons, x.season_id, x.updated_at));
+}
+function snapMaster(tables) {
+  const pick = (list, key) => Object.fromEntries((list || []).map((x) => [x[key], x.updated_at || '']));
+  db.inMaster = { nests: pick(tables.nests, 'nest_id'), visits: pick(tables.visits, 'visit_id'), seasons: pick(tables.seasons, 'season_id') };
 }
 
 const goneLayer = L.layerGroup();                     // 前の年に消失した巣（ふだんは出さない）
@@ -251,15 +284,28 @@ function markerLayer(n) {
   const st = nestState(n);
   if (st === 'none') return null;                       // 表示している年には、まだなかった巣
   if (st === 'hidden') return goneLayer;
+  if (st === 'unchecked' && n.category !== 'supplement') return uncheckedLayer;
   return catLayers[n.category === 'supplement' ? 'supplement' : 'nest'];
 }
 function redrawMarkers() {
-  markers.forEach((m) => m.remove()); markers.clear();
+  markers.forEach(dropMarker); markers.clear();
   db.nests.forEach(addMarker);
+  drawPending();
+}
+/* まだマスターにない巣を、オレンジの輪で囲む（ラボ調査だけ） */
+function drawPending() {
+  pendingLayer.clearLayers();
+  if (projType() !== 'lab' || !driveEnabled()) return;
+  for (const n of db.nests) {
+    const st = nestState(n);
+    if (st === 'none' || st === 'hidden' || !notInMaster(n)) continue;
+    L.circleMarker([n.lat, n.lon], { radius: 19, color: '#ff6d00', weight: 3, fill: false, interactive: false }).addTo(pendingLayer);
+  }
 }
 function addMarker(n) {
   const lay = markerLayer(n); if (!lay) return;
   const m = L.marker([n.lat, n.lon], { icon: nestIcon(n), draggable: true, title: displayName(n) }).addTo(lay);
+  m._grp = lay;
   m.on('click', () => openNest(n.nest_id));
   m.on('dragend', () => {
     const p = m.getLatLng(), nest = findNest(n.nest_id);
@@ -275,11 +321,14 @@ function addMarker(n) {
   });
   markers.set(n.nest_id, m);
 }
+/* レイヤーから外す（m.remove() は地図から外すだけで、レイヤーには残る。表示を切り替えると古い点がまた出ていた） */
+function dropMarker(m) { if (m._grp) m._grp.removeLayer(m); else m.remove(); }
 function refreshMarker(id) {
   const n = findNest(id), m = markers.get(id);
-  if (!n) { m?.remove(); markers.delete(id); return; }
-  if (m) { m.remove(); markers.delete(id); }
+  if (!n) { if (m) dropMarker(m); markers.delete(id); return; }
+  if (m) { dropMarker(m); markers.delete(id); }
   addMarker(n);                                         // 区分が変わったときもレイヤーを付け替える
+  drawPending();
 }
 function fitAll() {
   if (db.nests.length) map.fitBounds(L.latLngBounds(db.nests.map((n) => [n.lat, n.lon])).pad(0.3), { maxZoom: 17 });
@@ -432,7 +481,9 @@ function fillNest(n) {
       <b>${t('visit_no', { n: nums.get(v) })}</b> ${fmtTime(v.datetime)}
       <span class="tag" style="background:${STATUS_COLORS[v.status] || '#888'}">${esc(optLabel('status', v.status) || '—')}</span>
       <small>${[v.eggs != null ? `${t('eggs')} ${v.eggs}` : '', v.chicks != null ? `${t('chicks')} ${v.chicks}` : '',
-        v.adult ? `${t('adult')}：${optLabel('adult', v.adult)}` : '', v.recorder].filter(Boolean).map(esc).join(' · ')}</small>
+        v.adult ? `${t('adult')}：${optLabel('adult', v.adult)}` : '', v.recorder,
+        String(v.photo_files || '').trim() ? `📷 ${String(v.photo_files).trim().split(/\s+/).length}` : ''].filter(Boolean).map(esc).join(' · ')}</small>
+      ${v.note ? `<div class="v-note">${esc(v.note)}</div>` : ''}
     </li>`).join('') : `<li class="hint">${t('no_visits')}</li>`;
   const allVs = visitsOf(n.nest_id), sids = new Set(seasonsOf(n.nest_id).map((s) => s.season_id));
   const hist = db.edits.filter((e) => e.record_id === n.nest_id || sids.has(e.record_id) || allVs.some((v) => v.visit_id === e.record_id)).slice().reverse();
@@ -746,9 +797,11 @@ async function buildZip(label, photos = []) {
   zip.file(`seasons_${tag}.csv`, toCsv(db.seasons.slice().sort((a, b) => a.year - b.year), SEASON_COLS));
   zip.file(`visits_${tag}.csv`, toCsv(visitsForExport(), VISIT_COLS));
   zip.file(`summary_${tag}.csv`, toCsv(summaryRows(), SUMMARY_COLS));      // 1 つの巣・1 年 = 1 行（統計用・読み込みには使わない）
-  zip.file(`meta_${tag}.csv`, toCsv([{ key: 'survey_year', value: surveyYear() }, { key: 'app', value: 'nest-recorder v1.0.1' }], ['key', 'value']));
+  zip.file(`meta_${tag}.csv`, toCsv([{ key: 'survey_year', value: surveyYear() }, { key: 'app', value: 'nest-recorder v1.1' }], ['key', 'value']));
   zip.file(`edits_${tag}.csv`, toCsv(db.edits, EDIT_COLS));
   zip.file(`mymaps_${tag}.kmz`, kmz);
+  // v1.1〜：ラボデータには「まとめ済みのファイル」の一覧を入れる。だれが次に更新マスターをしても、同じ提出を二度読まない
+  if (label === 'MASTER') zip.file(`merged_${tag}.csv`, toCsv(db.mergedFiles || [], MERGED_COLS));
   for (const [n, b] of photos) zip.file(`${PHOTO_FOLDER}/${n}`, b, { compression: 'STORE' });   // JPEG はもう圧縮されている
   const blob = await zip.generateAsync({ type: 'blob', mimeType: 'application/zip', compression: 'DEFLATE' });
   return { blob, name: `${safeName(projName())}_nest-records_${tag}.zip` };   // プロジェクト名を先頭に（v0.14〜）
@@ -796,6 +849,7 @@ function showDriveInfo() {
   ].filter(Boolean).join('\n');
   $('#drive-save').disabled = !f;
   $('#sec-admin').hidden = !(lab && db.settings.labAdmin);
+  $('#m-tidy').hidden = !db.settings.labOwner;
   $('#m-dup').textContent = t('dup_btn', { n: dupCandidates().length });
   showAInfo();
   checkAdmin();
@@ -811,8 +865,10 @@ async function checkAdmin(force) {
   if (projType() !== 'lab' || !f || !navigator.onLine) return;
   if (!force && !(driveToken && Date.now() < driveTokenExp - 60000)) return;
   try {
-    const v = await driveCanWrite(f.id);
-    if (v !== !!db.settings.labAdmin) { db.settings.labAdmin = v; save(); showDriveInfo(); }
+    const { write, owner } = await driveFolderInfo(f.id);
+    if (write !== !!db.settings.labAdmin || owner !== !!db.settings.labOwner) {
+      db.settings.labAdmin = write; db.settings.labOwner = owner; save(); showDriveInfo(); updateYearUI();
+    }
   } catch (e) { console.warn(e); }
 }
 
@@ -831,7 +887,7 @@ async function latestMaster() {
 }
 async function pullMaster(say) {
   const f = db.settings.masterFolder;
-  if (!f) { openSettings(); return; }
+  if (!f) { goSetup(); return; }
   if (!navigator.onLine) { say(t('drive_offline')); return; }
   try {
     await driveAuth();                         // クリック直後にログイン（ポップアップのブロック対策）
@@ -857,7 +913,9 @@ function canPull() { return driveEnabled() && projType() === 'lab' && !!db.setti
 function updateBanner() {
   const b = $('#a-banner');
   let text = '', go = '';
-  if (projType() !== 'lab' || !driveEnabled()) text = '';
+  const st = setupStep();
+  if (st === 'recorder' || st === 'folders') { text = t('setup_banner_' + st); go = t('setup_go'); }   // v1.1〜：足りない設定へ案内
+  else if (projType() !== 'lab' || !driveEnabled()) text = '';
   else if (!db.aVersion) { text = t('a_banner_none'); go = canPull() ? t('a_banner_load') : t('a_banner_how'); }
   else if (canPull() && !aCheckedNow) { text = t('a_banner_check', { t: fmtTime(db.aVersion.modifiedTime).split(' ')[0] }); go = t('a_banner_check_btn'); }
   b.hidden = bannerClosed || !text;
@@ -866,7 +924,8 @@ function updateBanner() {
   $('#a-banner-go').hidden = !go;
 }
 $('#a-banner-go').onclick = () => {
-  if (!canPull()) { openSettings(); $('#folder-section').scrollIntoView({ block: 'center' }); return; }
+  const st = setupStep();
+  if (st === 'recorder' || st === 'folders' || !canPull()) { goSetup(); return; }
   pullMaster((m) => { $('#a-banner-text').textContent = m; $('#a-banner-go').hidden = true; $('#a-banner').hidden = false; });
 };
 $('#a-banner-x').onclick = () => { bannerClosed = true; updateBanner(); };
@@ -897,44 +956,73 @@ function mSay(s) { $('#m-result').textContent = s; }
 $('#m-dup').onclick = openDup;
 $('#m-update').onclick = async () => {
   const s = db.settings;
-  if (!s.masterFolder || !s.driveFolder || !s.archiveFolder) { mSay(t('m_need_folders')); return; }
+  if (!s.masterFolder || !s.driveFolder) { mSay(t('m_need_folders')); return; }
   if (!navigator.onLine) { mSay(t('drive_offline')); return; }
   try {
-    await driveAuth(true);                     // 全体の権限（手で置いたファイルも「過去分」へ移せる）
-    if (!driveCanFull) { mSay(t('m_need_full')); return; }
+    await driveAuth();                         // v1.1〜：全体の権限はいらない（ファイルは移さない）
     if (!(await driveCanWrite(s.masterFolder.id))) { s.labAdmin = false; save(); showDriveInfo(); mSay(t('m_not_admin')); return; }
-    // 1. 最新の A（まだ読み込んでいなければ）
+    // 1. 最新のラボデータ（まだ読み込んでいなければ）。中の「まとめ済み」の一覧も入る
     mSay(t('a_checking'));
     const { pick: oldA, list: masterList } = await latestMaster();
     if (oldA && !(db.aVersion && db.aVersion.id === oldA.id && db.aVersion.modifiedTime === oldA.modifiedTime))
       await importFiles([await driveDownload(oldA.id, oldA.name)], { master: true });
-    // 2. 「提出」の ZIP（前にまとめたものは飛ばす）
-    const done = new Set((db.mergedFiles || []).map((m) => m.id + '|' + m.modifiedTime));
-    const subs = (await driveListZips(s.driveFolder.id)).filter((f) => !done.has(f.id + '|' + f.modifiedTime));
-    // 新しい提出がなく、この端末でも何も変えていない（未保存の変更 0）なら、新しい版は作らない
-    if (!subs.length && (oldA ? !db.unexported : !db.nests.length)) { mSay(t('m_nothing')); return; }
-    if (!confirm(t('m_confirm', { n: subs.length, a: oldA ? oldA.name : t('m_no_a') }))) { mSay(''); return; }
+    if (oldA) addMerged([{ kind: 'master', ...oldA }]);
+    // 2. まだまとめていないファイル：同時に作られた別のラボデータ（MASTER）と、「提出」の ZIP
+    const done = new Set((db.mergedFiles || []).map(mergedKey));
+    const otherA = masterList.filter((f) => /MASTER/i.test(f.name) && !done.has(mergedKey(f)));
+    const subs = (await driveListZips(s.driveFolder.id)).filter((f) => !done.has(mergedKey(f)));
+    const todo = [...otherA, ...subs];
+    // 新しいファイルがなく、この端末でも何も変えていない（未保存の変更 0）なら、新しい版は作らない
+    if (!todo.length && (oldA ? !db.unexported : !db.nests.length)) { mSay(t('m_nothing')); return; }
+    if (!confirm(t('m_confirm', { n: todo.length, a: oldA ? oldA.name : t('m_no_a') }))) { mSay(''); return; }
     const files = [];
-    for (const [i, f] of subs.entries()) { mSay(t('m_loading', { i: i + 1, n: subs.length })); files.push(await driveDownload(f.id, f.name)); }
+    for (const [i, f] of todo.entries()) { mSay(t('m_loading', { i: i + 1, n: todo.length })); files.push(await driveDownload(f.id, f.name)); }
     if (files.length) await importFiles(files);
+    addMerged([...otherA.map((f) => ({ kind: 'master', ...f })), ...subs.map((f) => ({ kind: 'submit', ...f }))]);
     const nd = dupCandidates().length;
-    if (nd && confirm(t('m_dup_first', { n: nd }))) { mSay(t('m_dup_later')); openDup(); return; }
-    // 3. 新しい A を「マスター」へ
+    if (nd && confirm(t('m_dup_first', { n: nd }))) { save(); mSay(t('m_dup_later')); openDup(); return; }
+    // 3. 新しいラボデータを「マスター」へ（まとめ済みの一覧も中に入る）
     mSay(t('m_saving'));
     const { blob, name } = await buildZip('MASTER');
     const up = await driveUpload(blob, name, { folderId: s.masterFolder.id });
-    // 4. 古い A と、まとめた提出のファイルを「過去分」へ
-    const ng = [];
-    const moveOut = [...masterList.filter((f) => f.id !== up.id), ...subs];
-    for (const f of moveOut) { try { await driveMove(f.id, s.archiveFolder.id); } catch (e) { console.warn(e); ng.push(f.name); } }
-    db.mergedFiles = [...(db.mergedFiles || []), ...subs.map((f) => ({ id: f.id, modifiedTime: f.modifiedTime, name: f.name }))].slice(-500);
     const meta = (await (await driveFetch(`https://www.googleapis.com/drive/v3/files/${up.id}?fields=id,name,modifiedTime&supportsAllDrives=true`)).json());
     db.aVersion = { id: meta.id, name: meta.name, modifiedTime: meta.modifiedTime, loaded_at: nowIso() };
+    addMerged([{ kind: 'master', ...meta }]);
+    snapMaster(db); redrawMarkers();
     db.lastMerge = nowIso();
     markExported(); aCheckedNow = true; updateBanner();
-    mSay([t('m_done', { f: name, n: subs.length }), ng.length ? t('m_move_failed', { f: ng.join(', ') }) : '',
-      nd ? t('dup_after_merge', { n: nd }) : ''].filter(Boolean).join('\n'));
+    mSay([t('m_done', { f: name, n: subs.length }), nd ? t('dup_after_merge', { n: nd }) : ''].filter(Boolean).join('\n'));
     showDriveInfo();
+  } catch (e) { console.warn(e); mSay(driveErrText(e)); }
+};
+/* 整理（ラボのアカウントだけ。v1.1〜）：まとめ済みの提出と、最新以外のラボデータを「過去分」へ移す。
+ * 手で置いたファイルも移せるよう、ここだけドライブ全体の権限を使う */
+$('#m-tidy').onclick = async () => {
+  const s = db.settings;
+  if (!s.masterFolder || !s.driveFolder || !s.archiveFolder) { mSay(t('m_tidy_need_folders')); return; }
+  if (!navigator.onLine) { mSay(t('drive_offline')); return; }
+  try {
+    await driveAuth(true);
+    if (!driveCanFull) { mSay(t('m_need_full')); return; }
+    mSay(t('a_checking'));
+    const { pick, list: masterList } = await latestMaster();
+    // まとめ済みの一覧は最新のラボデータの中にある。まだ読み込んでいなければ先に読む
+    if (pick && !(db.aVersion && db.aVersion.id === pick.id && db.aVersion.modifiedTime === pick.modifiedTime)) {
+      await importFiles([await driveDownload(pick.id, pick.name)], { master: true });
+      db.aVersion = { id: pick.id, name: pick.name, modifiedTime: pick.modifiedTime, loaded_at: nowIso() }; save();
+    }
+    const done = new Set((db.mergedFiles || []).map(mergedKey));
+    const oldA = masterList.filter((f) => f.id !== pick?.id && done.has(mergedKey(f)));
+    const subs = (await driveListZips(s.driveFolder.id)).filter((f) => done.has(mergedKey(f)));
+    const moveOut = [...oldA, ...subs];
+    if (!moveOut.length) { mSay(t('m_tidy_nothing')); return; }
+    if (!confirm(t('m_tidy_confirm', { a: oldA.length, n: subs.length }))) { mSay(''); return; }
+    const ng = [];
+    for (const [i, f] of moveOut.entries()) {
+      mSay(t('m_tidy_moving', { i: i + 1, n: moveOut.length }));
+      try { await driveMove(f.id, s.archiveFolder.id); } catch (e) { console.warn(e); ng.push(f.name); }
+    }
+    mSay([t('m_tidy_done', { n: moveOut.length - ng.length }), ng.length ? t('m_move_failed', { f: ng.join(', ') }) : ''].filter(Boolean).join('\n'));
   } catch (e) { console.warn(e); mSay(driveErrText(e)); }
 };
 
@@ -987,7 +1075,7 @@ async function switchProject(id, fresh) {
   const offline = db.offline;
   const r = await storeLoadProject(id);
   const ids = db.nests.map((n) => n.nest_id);
-  ids.forEach((nid) => { const m = markers.get(nid); if (m) { m.remove(); markers.delete(nid); } });
+  ids.forEach((nid) => { const m = markers.get(nid); if (m) { dropMarker(m); markers.delete(nid); } });
   db = normalizeDb(r.data);
   Object.assign(db.settings, keep);
   db.offline = offline;
@@ -998,7 +1086,7 @@ async function switchProject(id, fresh) {
   await save();
   photoUrls.forEach((u) => u && URL.revokeObjectURL(u)); photoUrls.clear();
   aCheckedNow = false; bannerClosed = false; viewYear = null; yearBarClosed = false;
-  redrawMarkers();
+  redrawMarkers(); refreshLayerLabels();
   fitAll(); updateBadge(); updateBanner(); renderProj(); updateYearUI();
 }
 $('#s-proj').onchange = async () => { await switchProject($('#s-proj').value); openSettings(); };
@@ -1050,6 +1138,7 @@ function showProjSettings() {
   $('#folder-section').hidden = !on;
   if (!on) return;
   $('#folders-hint').textContent = t('folders_hint_' + projType());
+  $('#folder-parent').hidden = projType() !== 'lab';
   $('#folder-list').innerHTML = folderKeys().map((k) => {
     const f = db.settings[k];
     return `<li><div><b>${esc(folderLabel(k))}</b><small>${f ? esc(f.name) : esc(t('folder_none'))}</small></div>
@@ -1062,8 +1151,44 @@ $('#folder-list').onclick = async (e) => {
   try {
     const k = b.dataset.folder;
     const f = await drivePickFolder(k);
-    if (f && k === 'masterFolder') { db.settings.labAdmin = false; aCheckedNow = false; checkAdmin(true); updateBanner(); }
-    showProjSettings();
+    if (f && k === 'masterFolder') { db.settings.labAdmin = false; db.settings.labOwner = false; aCheckedNow = false; checkAdmin(true); updateBanner(); }
+    showProjSettings(); updateSetupHint();
+    if (setupStep() === 'folders') markNeed(setupTarget('folders'));
+  } catch (e) { console.warn(e); alert(driveErrText(e)); }
+};
+
+/* v1.1〜：上の「巣記録」フォルダを 1 回選べば、中の 4 つのフォルダを名前で探して割り当てる */
+const LAB_FOLDER_NAMES = { masterFolder: 'マスター', driveFolder: '提出', photoFolder: '写真', archiveFolder: '過去分' };
+const normName = (x) => String(x || '').normalize('NFKC').replace(/\s+/g, '');
+$('#folder-parent').onclick = async () => {
+  if (!navigator.onLine) { alert(t('drive_offline')); return; }
+  try {
+    const token = await driveAuth();
+    needPicker();
+    const [p] = await drivePicker(token, folderViews(), false);
+    if (!p) return;
+    const subs = await driveListFolders(p.id);
+    const found = [], missing = [];
+    for (const [k, nm] of Object.entries(LAB_FOLDER_NAMES)) {
+      const f = subs.find((x) => normName(x.name) === normName(nm));
+      if (f) { db.settings[k] = { id: f.id, name: f.name }; found.push(nm); }
+      else missing.push(nm);
+    }
+    if (!found.length) {                                  // 4 つのうちの 1 つを選んでしまったときなど
+      alert(t('folder_parent_none', { n: p.name })); return;
+    }
+    db.settings.labFolder = { id: p.id, name: p.name };
+    db.settings.labAdmin = false; db.settings.labOwner = false; aCheckedNow = false;
+    save(); showProjSettings(); checkAdmin(true); updateBanner(); updateSetupHint();
+    // 「過去分」はラボのアカウントだけが使うので、見つからなくても知らせない
+    const need = missing.filter((m) => m !== LAB_FOLDER_NAMES.archiveFolder);
+    if (need.length) { alert(t('folder_parent_missing', { f: found.join('・'), m: need.join('・') })); goSetup(); return; }
+    if (setupStep() === 'pull') {                          // 続けてラボデータを読み込む（クリックの直後なのでログイン画面も出せる）
+      modal(t('folder_parent_done', { n: p.name }), t('setup_pull_ask'), [
+        [t('a_banner_load'), 'primary', () => $('#setup-go').click()],
+        [t('setup_later'), '', () => {}],
+      ]);
+    } else alert(t('folder_parent_done', { n: p.name }));
   } catch (e) { console.warn(e); alert(driveErrText(e)); }
 };
 
@@ -1318,6 +1443,13 @@ function applyDeletions() {
   db.seasons = db.seasons.filter((x) => !gone('seasons', x.season_id, x.updated_at) && !removed.includes(x.nest_id));
   return removed;
 }
+function mergedKey(m) { return m.id + '|' + m.modifiedTime; }
+function addMerged(items) {
+  const have = new Set((db.mergedFiles || []).map(mergedKey));
+  db.mergedFiles = db.mergedFiles || [];
+  for (const m of items) if (m.id && !have.has(mergedKey(m))) { db.mergedFiles.push({ kind: m.kind || 'submit', id: m.id, name: m.name || '', modifiedTime: m.modifiedTime || '' }); have.add(mergedKey(m)); }
+  if (db.mergedFiles.length > 5000) db.mergedFiles = db.mergedFiles.slice(-5000);
+}
 /* バックアップの ZIP の写真を端末に戻す。どの確認記録の写真かは、確認記録の photo_files から探す */
 async function restorePhotos(photos) {
   let n = 0;
@@ -1337,7 +1469,7 @@ async function restorePhotos(photos) {
 async function importFiles(files, opt = {}) {
   const bad = []; const r = { n: 0, u: 0, v: 0, w: 0, k: [] };
   let fileYear = 0;
-  const photos = [];
+  const photos = [], snap = {};
   files = await expandZips(files, bad, photos);
   for (const f of files) {
     if (/\.(kmz|kml)$/i.test(f.name)) {
@@ -1360,13 +1492,17 @@ async function importFiles(files, opt = {}) {
     }
     const { head, items } = parseCsv(await f.text());
     if (head.includes('max_eggs')) continue;                       // まとめ表（書き出し専用）
+    if (head.includes('kind') && head.includes('modifiedTime')) { addMerged(items); continue; }   // まとめ済みの一覧（v1.1〜）
     if (head.includes('key') && head.includes('value')) {         // meta：調査の年
       fileYear = Math.max(fileYear, Number(items.find((x) => x.key === 'survey_year')?.value) || 0);
     } else if (head.includes('season_id')) {
+      snap.seasons = items;
       const m = mergeInto(db.seasons, 'season_id', items); r.n += 0; r.u += m.updated; r.s = (r.s || 0) + m.added;
     } else if (head.includes('nest_id') && head.includes('lat') && !head.includes('visit_id')) {
+      snap.nests = items;
       const m = mergeInto(db.nests, 'nest_id', items); r.n += m.added; r.u += m.updated;
     } else if (head.includes('visit_id')) {
+      snap.visits = items;
       const m = mergeInto(db.visits, 'visit_id', items); r.v += m.added; r.w += m.updated;
     } else if (head.includes('edited_at')) {
       const keyOf = (e) => [e.edited_at, e.record_id, e.field, e.new_value].join('|');
@@ -1376,6 +1512,7 @@ async function importFiles(files, opt = {}) {
   }
   db.edits.sort((a, b) => Date.parse(a.edited_at) - Date.parse(b.edited_at));
   r.p = await restorePhotos(photos);
+  if (opt.master && snap.nests) snapMaster(snap);                 // ラボデータに入っている記録（「まだマスターにない」の判定用）
   migrateSeasons(db);                                             // 以前の形の CSV・KMZ（名前・種・結果が巣にある）
   const removed = applyDeletions();
   // ラボデータ（マスター）の調査の年が新しければ合わせる。メンバーの提出からは変えない
@@ -1495,7 +1632,7 @@ function remindExport() {
 function welcome() {
   modal(t('welcome_title'), t('welcome_body'), [
     [t('welcome_import'), 'primary', () => { openData(); $('#file-import').click(); }],
-    [t('welcome_new'), '', () => { db.welcomed = true; save(); if (!rec()) openSettings(); }],
+    [t('welcome_new'), '', () => { db.welcomed = true; save(); goSetup(); }],
     ['使い方を見る', '', () => { db.welcomed = true; save(); openHelp(); }],
   ]);
 }
@@ -1511,7 +1648,64 @@ function openSettings() {
   drivePreload();                                   // フォルダを選ぶときにすぐログイン画面を出せるように
   showUndoClear();
   $('#sheet-settings').hidden = false;
+  updateSetupHint();
 }
+/* ---- はじめの設定の案内（v1.1〜）：足りないものを順に。設定の画面を開いて、その項目を赤い枠で示す ---- */
+function setupStep() {
+  if (!rec()) return 'recorder';
+  if (projType() === 'lab' && driveEnabled()) {
+    const s = db.settings;
+    if (!s.masterFolder || !s.driveFolder || !s.photoFolder) return 'folders';
+    if (!db.aVersion) return 'pull';
+  }
+  return '';
+}
+function markNeed(el) {
+  document.querySelectorAll('.need').forEach((x) => x.classList.remove('need'));
+  if (!el) return;
+  el.classList.add('need');
+  setTimeout(() => el.scrollIntoView({ block: 'center', behavior: 'smooth' }), 50);
+}
+function setupTarget(st) {
+  if (st === 'recorder') return $('#s-recorder').closest('label');
+  if (st === 'folders') return $('#folder-parent').hidden ? $('#folder-list') : $('#folder-parent');
+  if (st === 'pull') return $('#setup-guide');
+  return null;
+}
+function updateSetupHint() {
+  const st = setupStep(), g = $('#setup-guide');
+  const lab = projType() === 'lab' && driveEnabled(), order = lab ? ['recorder', 'folders', 'pull'] : ['recorder'];
+  g.hidden = !st;
+  if (st) {
+    $('#setup-text').textContent = t('setup_' + st, { i: order.indexOf(st) + 1, n: order.length });
+    $('#setup-go').hidden = st !== 'pull';
+  }
+  if (!st) markNeed(null);
+  updateBanner();
+}
+/* 足りない設定へ連れていく。設定の画面がもう開いていれば、入力中の値を消さないよう開き直さない */
+function goSetup() {
+  const st = setupStep();
+  if (!st) return false;
+  if ($('#sheet-settings').hidden) openSettings(); else updateSetupHint();
+  const tg = setupTarget(st), g = $('#setup-guide');
+  // 案内の文は、赤い枠の項目のすぐ上に置く（設定の画面の上の方だと、スクロールで見えなくなるため）
+  if (tg && tg !== g) tg.before(g); else $('#sheet-settings .sheet-head').after(g);
+  markNeed(tg);
+  if (st === 'recorder') setTimeout(() => $('#s-recorder').focus(), 100);
+  return true;
+}
+$('#setup-go').onclick = () => {
+  closeSheets();
+  pullMaster((m) => { $('#a-banner-text').textContent = m; $('#a-banner-go').hidden = true; $('#a-banner').hidden = false; });
+};
+/* 記録者コードは入れた時点で保存して、次の設定へ進む */
+$('#s-recorder').addEventListener('change', () => {
+  const code = $('#s-recorder').value.trim().toUpperCase().replace(/[^A-Z]/g, '');
+  if (code.length < 2 || code === db.settings.recorder) return;
+  db.settings.recorder = code; save();
+  if (setupStep()) goSetup(); else updateSetupHint();
+});
 // ---- この端末のデータを全部消す（1 回だけ取り消せる） ----
 function showUndoClear() {
   const b = $('#s-undo-clear');
@@ -1569,12 +1763,15 @@ $('#s-save').onclick = () => {
   db.settings.recorder = code; db.settings.lang = $('#s-lang').value;
   db.settings.mymaps = $('#s-mymaps').checked;
   db.settings.photoQuality = $('#s-photo-q').value;
-  save(); applyI18n(); closeSheets();
+  save(); applyI18n();
+  const st = setupStep();
+  if (st === 'folders') { goSetup(); return; }   // まだフォルダがなければ、閉じずに案内を続ける
+  closeSheets(); updateBanner();
 };
 
 // ================= 調査の年（v0.15〜） =================
 let yearBarClosed = false;
-function canStartYear() { return projType() === 'personal' || !!db.settings.labAdmin; }
+function canStartYear() { return projType() === 'personal' || !!db.settings.labAdmin; }   // v1.1〜：マスターに書き込めるアカウントならだれでも
 function updateYearUI() {
   const y = curYear(), past = viewYear && viewYear !== surveyYear();
   const b = $('#year-badge'); b.textContent = String(y); b.classList.toggle('past', !!past);
@@ -1646,7 +1843,7 @@ async function boot() {
   if (canPull()) drivePreload();                     // 「確認」を押したときにすぐログイン画面を出せるように
   navigator.storage?.persist?.().catch(() => {});       // 自動削除されにくくする（対応ブラウザのみ）
   if (!db.welcomed && !db.nests.length && !db.visits.length) welcome();
-  else if (!rec()) openSettings();
+  else if (setupStep() === 'recorder' || setupStep() === 'folders') goSetup();
   else if (db.unexported) remindExport();               // 起動時、未書き出しがあれば必ず催促
 }
 applyI18n();
