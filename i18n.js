@@ -614,7 +614,7 @@ STATUS_COLORS.gone = '#5d4037';
 Object.assign(I18N.ja, {
   name_hint: '空欄のまま種名を入れて保存すると「年_種名N」（例：26_ヒヨドリ3）が自動で付きます。名前は年ごとに付け直します。',
   season_title: '{y} 年の記録', season_note: 'この年の備考', season_result: 'この年の結果',
-  nest_place_title: '巣（位置）', nest_place_hint: '位置・高さ・タイプなど、年が変わっても同じもの。巣材などは備考に書いてください。',
+  nest_place_title: '巣（位置）', nest_place_hint: '位置・高さ・タイプなど、年が変わっても同じもの。巣材などのメモは確認記録の備考に。',
   visits_year: '{y} 年の確認記録', past_years: 'これまでの年（押すとその年を表示）',
   st_unchecked: '{y} 年はまだ確認していません（最後に確認：{l} 年）', st_gone: '{y} 年に消失',
   gone_btn: '巣がなくなった（消失）', refound_btn: '再発見（また見つかった）',
@@ -635,7 +635,7 @@ Object.assign(I18N.ja, {
 Object.assign(I18N.zh, {
   name_hint: '留空并填写种名后保存，会自动命名为“年_种名N”（例：26_ヒヨドリ3）。名字每年重新命名。',
   season_title: '{y} 年的记录', season_note: '这一年的备注', season_result: '这一年的结果',
-  nest_place_title: '巢（位置）', nest_place_hint: '位置、高度、类型等跨年不变的信息。巢材等请写在备注里。',
+  nest_place_title: '巢（位置）', nest_place_hint: '位置、高度、类型等跨年不变的信息。巢材等请写在访查记录的备注里。',
   visits_year: '{y} 年的访查记录', past_years: '往年（点一下切换到那一年）',
   st_unchecked: '{y} 年还没确认（最后确认：{l} 年）', st_gone: '{y} 年消失',
   gone_btn: '巢不在了（消失）', refound_btn: '再发现（又找到了）',
@@ -656,7 +656,7 @@ Object.assign(I18N.zh, {
 Object.assign(I18N.en, {
   name_hint: 'Leave blank and enter a species: on saving it is named “YY_speciesN” (e.g. 26_ヒヨドリ3). Names are given anew each year.',
   season_title: '{y} record', season_note: 'Note for this year', season_result: 'Result this year',
-  nest_place_title: 'Nest (place)', nest_place_hint: 'Things that stay the same across years: position, height, type. Put nest material etc. in the note.',
+  nest_place_title: 'Nest (place)', nest_place_hint: 'Things that stay the same across years: position, height, type. Put notes such as nest material in a visit note.',
   visits_year: '{y} visits', past_years: 'Earlier years (tap to show that year)',
   st_unchecked: 'Not checked in {y} yet (last checked: {l})', st_gone: 'Gone in {y}',
   gone_btn: 'Nest is gone', refound_btn: 'Found again',

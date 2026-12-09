@@ -1,4 +1,4 @@
-/* 巣記録 v1.2.1
+/* 巣記録 v1.2.2
  * 地図 + GPS + 巣 / 確認記録 + 修正履歴 + CSV 書き出し・読み込み + 多言語。
  * データはこの端末のブラウザ（IndexedDB、store.js）に保存。正式データは書き出した CSV。
  */
@@ -675,8 +675,10 @@ function renderTree() {
   $('#v-vis').innerHTML = VISIBILITY.map(([c, l]) => chip(c, lbl(l), vt.vis === c)).join('');
   $('#v-stage').innerHTML = STAGES.map((x) => chip(x.code, lbl(x.label), vt.stage === x.code, x.color)).join('');
   const st = findStage(vt.stage);
-  $('#v-sub-row').hidden = !st;
-  $('#v-sub').innerHTML = st ? [...st.subs, ...(st.code === 'none' ? [] : [SUB_OTHER])].map(([c, l]) => chip(c, lbl(l), vt.sub === c)).join('') : '';
+  // 細かい状態がない段階（抱卵か育雛・不明）は、細分の行を出さない
+  const subs = st && st.subs.length ? [...st.subs, ...(st.code === 'none' ? [] : [SUB_OTHER])] : [];
+  $('#v-sub-row').hidden = !subs.length;
+  $('#v-sub').innerHTML = subs.map(([c, l]) => chip(c, lbl(l), vt.sub === c)).join('');
   $('#v-li-row').hidden = vt.stage !== 'laying';
   $('#v-fail-row').hidden = !(vt.stage === 'ended' && vt.sub === 'failed');
   $('#v-fail').innerHTML = FAIL_CAUSES.map(([c, l]) => chip(c, lbl(l), vt.fail.has(c))).join('');

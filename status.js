@@ -25,6 +25,8 @@ const STAGES = [
     ['feathered', L3('羽毛が生えた', '长羽毛', 'Feathered')],
     ['near_fledge', L3('巣立ち間近', '快离巢', 'About to fledge')],
   ] },
+  // v1.2.2〜：抱卵か育雛か見分けられないとき。細かい欄はなし（何かあれば備考へ）
+  { code: 'inc_or_nest', label: L3('抱卵か育雛', '孵卵或育雏', 'Incubating or nestlings'), color: '#7b5ea7', subs: [] },
   { code: 'ended', label: L3('終了', '结束', 'Ended'), color: '#1b7a43', subs: [
     ['fledged', L3('巣立ち（確認）', '离巢（确认）', 'Fledged (seen)')],
     ['fledged_presumed', L3('巣立ち（推定）', '离巢（推定）', 'Fledged (presumed)')],
@@ -34,6 +36,7 @@ const STAGES = [
     ['not_used', L3('今年は使われていない', '今年没有使用', 'Not used this year')],
     ['gone', L3('巣がない（消失）', '巢已不在（消失）', 'Nest gone')],
   ] },
+  { code: 'unknown', label: L3('不明', '不明', 'Unknown'), color: '#6d7f8c', subs: [] },   // v1.2.2〜：段階がわからないとき
 ];
 const SUB_OTHER = ['other', L3('その他', '其他', 'Other')];   // どの段階にもある（内容は「状態の補足」に書く）
 const STAGE_COLORS = Object.fromEntries(STAGES.map((s) => [s.code, s.color]));

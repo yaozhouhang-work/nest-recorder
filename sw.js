@@ -1,6 +1,6 @@
 // 离线缓存：程序文件预先缓存；地图瓦片看过的会缓存（离线时可显示看过的区域）。
 // index.html の script / css は「?v=版」付きで読む。版を上げるときは index.html の ?v= と下の V を同時に変える
-const V = '1.2.1';
+const V = '1.2.2';
 const APP_CACHE = 'nest-app-v' + V;
 const TILE_CACHE = 'nest-tiles-v1';
 const APP_FILES = [
